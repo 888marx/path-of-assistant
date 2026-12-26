@@ -3135,7 +3135,7 @@ def _swap_for_prompt(comparison: dict[str, Any]) -> dict[str, Any]:
     """What the model needs of a comparison: the pasted item itself is already in the parser block."""
     candidate = comparison.get("candidate") or {}
     equipped = comparison.get("equipped") or {}
-    keep = ("verdict", "summary", "deltas", "resistance_impact", "warnings", "character_unavailable", "character_pending", "item_value")
+    keep = ("verdict", "summary", "deltas", "resistance_impact", "warnings", "character_unavailable", "character_pending", "item_value", "jewel_sockets")
     out: dict[str, Any] = {
         "item": candidate.get("name") or candidate.get("base_type"),
         "slot": comparison.get("matched_slot_label"),
@@ -3221,6 +3221,20 @@ def _format_item_value_block(comparisons: list[dict[str, Any]]) -> str:
     )
 
 
+_JEWEL_NOTE = (
+    "A jewel has `jewel_sockets`: PoB2's result for each socket of the passive tree it can go into. `points` is what the "
+    "socket costs in passive points (0: already allocated, `replaces` names the jewel that comes out) and `path` the "
+    "passives to take before the socket. `path_dps_pct` / `path_ehp_pct` is what that path gives without the jewel. "
+    "`elsewhere` is the best single other passive for the same points: say which of the two is the better use of them. "
+    "Without `elsewhere` for a socket that costs points, say that the alternative was not calculated. Sockets with the "
+    "same numbers are equally good: do not list them one by one. `already_socketed` means the pasted jewel is the one the "
+    "character wears there: say so, the 0% is no judgement of it. `slot` is an internal id: never show it or its number. "
+    "Only DPS, EHP, Life, Energy Shield, Runic Ward and resistances are compared: a mod for anything else (Mana "
+    "Regeneration, Movement Speed...) still works, so say its effect is not in these numbers, never that it has none. The app cannot socket a jewel into the build: the user "
+    "does it in game or in PoB2, then imports the build again or presses Refresh PoB2. Never offer to do it. "
+)
+
+
 def _format_swap_block(results: list[dict[str, Any]]) -> str:
     return (
         "### PASTED ITEM SWAPPED INTO THE BUILD (deterministic, calculated just now)\n"
@@ -3229,12 +3243,27 @@ def _format_swap_block(results: list[dict[str, Any]]) -> str:
         + "`deltas.dps` is only the two weapons' tooltip DPS. Where `character_unavailable` is present, "
         "PoB2's result is missing for the reason it gives: say that reason in one sentence. With "
         "`character_pending` the item is still being translated: say the card updates itself when PoB2 is done. "
+        + (_JEWEL_NOTE if any(r.get("jewel_sockets") for r in results) else "")
         + _ITEM_VALUE_NOTE
-        + "The user sees these numbers on a card above your answer, with an Equipped button, so give the verdict "
+        + "The user sees these numbers on a card above your answer"
+        + ("" if all(r.get("jewel_sockets") for r in results) else ", with an Equipped button") + ", so give the verdict "
         "and the reasons instead of repeating every number.\n"
         "```json\n"
         + json.dumps(results, indent=2, ensure_ascii=False)
         + "\n```"
+    )
+
+
+def _format_comparison_cards(cards: list[dict[str, Any]]) -> str:
+    """The prompt block for pasted items. The cards say whether there was a build: a client can leave out its own."""
+    if all((card["comparison"].get("character_unavailable") or {}).get("code") == "no_build" for card in cards):
+        return _format_item_value_block([card["comparison"] for card in cards])
+    return _format_swap_block(
+        [
+            _swap_for_prompt(comparison)
+            for card in cards
+            for comparison in [card["comparison"], *card.get("other_slots", [])]
+        ]
     )
 
 
@@ -3523,17 +3552,7 @@ async def _answer_chat_turn(
                 "type": "comparisons",
                 "comparisons": [{k: c[k] for k in ("raw_text", "comparison")} for c in comparison_cards],
             }
-            precomputed_blocks.append(
-                _format_swap_block(
-                    [
-                        _swap_for_prompt(comparison)
-                        for card in comparison_cards
-                        for comparison in [card["comparison"], *card.get("other_slots", [])]
-                    ]
-                )
-                if loaded_build
-                else _format_item_value_block([card["comparison"] for card in comparison_cards])
-            )
+            precomputed_blocks.append(_format_comparison_cards(comparison_cards))
 
         compared = {card["raw_text"] for card in comparison_cards}
         not_calculated = _format_not_calculated_block([text for text in item_texts if text not in compared])

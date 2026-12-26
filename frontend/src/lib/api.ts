@@ -596,6 +596,7 @@ export interface OverlayCharacterUnavailable {
     | "pob2_build_unreadable"
     | "pob2_item_unreadable"
     | "pob2_slot_mismatch"
+    | "no_jewel_socket"
     | "engine_paused"
     | "translation_failed";
   message: string;
@@ -647,7 +648,29 @@ export interface ItemPriceResult {
   reliability?: { low_confidence: boolean };
 }
 
+/** One socket of the passive tree a jewel was tried in. Percentages compare with the build as it is now. */
+export interface OverlayJewelSocket {
+  /** "jewel:<node id>", for `slot_override`. */
+  slot: string;
+  /** Passive points up to and with the socket; 0 when it is already allocated. */
+  points: number;
+  /** Passives to take before the socket. */
+  path: string[];
+  replaces: string | null;
+  /** The copied jewel is the one in this socket. */
+  already_socketed?: boolean;
+  dps_pct: number | null;
+  ehp_pct: number | null;
+  /** What the path gives without the jewel. */
+  path_dps_pct?: number | null;
+  path_ehp_pct?: number | null;
+  /** The best single other passive for the same points; only searched for cheap sockets. */
+  elsewhere?: Partial<Record<"dps" | "ehp", { name: string; points: number; pct: number | null }>>;
+}
+
 export interface OverlayComparisonResult {
+  /** Jewels only: every socket the jewel can go into. */
+  jewel_sockets?: OverlayJewelSocket[];
   item_value?: OverlayItemValue;
   verdict: "upgrade" | "sidegrade" | "downgrade" | "inspect";
   /** Set once this item was equipped into the session build. */

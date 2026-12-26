@@ -382,6 +382,17 @@ function poa_equip(argText)
 	})
 end
 
+-- Mod lines PoB2 could not parse (shown red in PoB2): lets callers reject a bad translation
+local function unsupportedItemLines(item)
+	local unsupported = { }
+	for _, list in ipairs({ item.runeModLines, item.enchantModLines, item.implicitModLines, item.explicitModLines }) do
+		for _, modLine in ipairs(list or { }) do
+			if modLine.extra then unsupported[#unsupported + 1] = modLine.line end
+		end
+	end
+	return unsupported
+end
+
 function poa_compare(itemText)
 	local build = currentBuild()
 	if not build or not build.itemsTab then
@@ -392,6 +403,8 @@ function poa_compare(itemText)
 	if not item.base then
 		return json.encode({ ok = false, error = "PoB2 could not read this item." })
 	end
+
+	if item.type == "Jewel" then return poa_compare_jewel(build, item) end
 
 	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
 	local useFullDPS = (calcBase and (calcBase.FullDPS or 0) > 0) or false
@@ -419,19 +432,10 @@ function poa_compare(itemText)
 		end
 		return { before = pickStats(useFullDPS and calc({ }, true) or calcedBase)[stat], after = after }
 	end)
-	-- Mod lines PoB2 could not parse (shown red in PoB2): lets callers reject a bad translation
-	local unsupported = { }
-	for _, list in ipairs({ item.runeModLines, item.enchantModLines, item.implicitModLines, item.explicitModLines }) do
-		for _, modLine in ipairs(list or { }) do
-			if modLine.extra then
-				unsupported[#unsupported + 1] = modLine.line
-			end
-		end
-	end
 	return json.encode({
 		ok = true,
 		item = item.name,
-		unsupported = unsupported,
+		unsupported = unsupportedItemLines(item),
 		dps_stat = stat,
 		without_barrage = noBarrage,
 		base = pickStats(base),
@@ -1648,6 +1652,156 @@ do
 		local restored = json.decode(poa_load_build(args.xml))
 		result.restored = restored and restored.ok and true or false
 		return json.encode(result)
+	end
+
+	-- Jewels: a socket away from the tree costs passive points, so it is tried together with the path to it
+	local JEWEL_MAX_POINTS, JEWEL_MAX_NEW_SOCKETS = 8, 6
+	-- The best other passive is only searched for this many points: further out there are too many
+	local ELSEWHERE_MAX_POINTS, ELSEWHERE_BUDGET_S = 2, 2
+
+	-- The unallocated passives from the tree up to this one as if allocated, or nil when one cannot be taken
+	local function pathAsAllocated(spec, node)
+		if not node.path or #node.path == 0 then return nil end
+		-- A route that starts at a weapon set's passive costs more: those passives have to become shared first
+		if node.pathRoot and (node.pathRoot.allocMode or 0) ~= 0 then return nil end
+		local addNodes = { }
+		for _, step in ipairs(node.path) do
+			local copy = nodeAsAllocated(spec, { id = step.id })
+			if not copy then return nil end
+			addNodes[copy] = true
+		end
+		return addNodes
+	end
+
+	-- For each number of points the new sockets cost: the best single passive within reach of as many points
+	local function bestElsewhere(build, calc, stat, useFullDPS, wanted)
+		local spec, farthest = build.spec, 0
+		for points in pairs(wanted) do
+			if points <= ELSEWHERE_MAX_POINTS then farthest = math.max(farthest, points) end
+		end
+		local targets = { }
+		for _, node in pairs(spec.nodes) do
+			if not node.alloc and node.type ~= "Socket" and not node.isAttribute and canAdd(node) and (node.pathDist or 1000) <= farthest then
+				targets[#targets + 1] = node
+			end
+		end
+		table.sort(targets, function(a, b)
+			if a.pathDist ~= b.pathDist then return a.pathDist < b.pathDist end
+			return a.id < b.id
+		end)
+		local deadline = os.clock() + ELSEWHERE_BUDGET_S
+		local out, best, index = { }, { }, 1
+		for points = 1, farthest do
+			while targets[index] and targets[index].pathDist <= points do
+				-- Half a search is no answer to "is there anything better"
+				if os.clock() > deadline then return out end
+				local node = targets[index]
+				index = index + 1
+				local addNodes = pathAsAllocated(spec, node)
+				local ok, output = pcall(calc, { addNodes = addNodes }, useFullDPS)
+				if addNodes and ok and type(output) == "table" then
+					local stats = pickStats(output)
+					for kind, key in pairs({ dps = stat, ehp = "TotalEHP" }) do
+						if stats[key] and (not best[kind] or stats[key] > best[kind].value + 1e-6) then
+							best[kind] = { value = stats[key], name = node.dn or node.name, points = node.pathDist }
+						end
+					end
+				end
+			end
+			if wanted[points] and next(best) then
+				out[#out + 1] = { points = points, dps = best.dps, ehp = best.ehp }
+			end
+		end
+		return out
+	end
+
+	-- The answer of poa_compare for a jewel: one entry in "slots" per allocated socket it fits and per nearby
+	-- socket that could be allocated for it ("points" = passive points up to and with the socket)
+	function poa_compare_jewel(build, item)
+		local itemsTab, spec = build.itemsTab, build.spec
+		local calc, calcBase = build.calcsTab:GetMiscCalculator()
+		local useFullDPS = (calcBase and (calcBase.FullDPS or 0) > 0) or false
+		local base = pickStats(useFullDPS and calc({ }, true) or calcBase)
+		local stat = dpsStat(base, useFullDPS)
+
+		-- "Limited to: 1": with that many of it socketed, it can only take the place of one of them
+		local function limitKey(jewel)
+			return jewel.base and jewel.base.subType == "Timeless" and "Historic" or jewel.title
+		end
+		local function sameLimit(jewel)
+			return item.limit and jewel and limitKey(jewel) == limitKey(item) or false
+		end
+		local socketed, allocated, new = 0, { }, { }
+		for id, slot in pairs(itemsTab.sockets) do
+			local node = spec.nodes[id]
+			if node and not slot.inactive and itemsTab:IsItemValidForSlot(item, slot.slotName) then
+				local entry = { id = id, slot = slot, node = node, points = 0 }
+				if spec.allocNodes[id] then
+					entry.current = itemsTab.items[slot.selItemId]
+					if sameLimit(entry.current) then socketed = socketed + 1 end
+					allocated[#allocated + 1] = entry
+				elseif (node.pathDist or 1000) <= JEWEL_MAX_POINTS then
+					entry.points = node.pathDist
+					entry.addNodes = pathAsAllocated(spec, node)
+					if entry.addNodes then new[#new + 1] = entry end
+				end
+			end
+		end
+		local function nearest(a, b)
+			if a.points ~= b.points then return a.points < b.points end
+			return a.id < b.id
+		end
+		table.sort(allocated, nearest)
+		table.sort(new, nearest)
+		-- The name is no help here: the copy can be a translation. The same base with the same rolls is the same jewel
+		local function rolls(jewel)
+			local lines = explicitLines(jewel)
+			table.sort(lines)
+			return jewel.baseName .. "\n" .. table.concat(lines, "\n")
+		end
+		for _, entry in ipairs(allocated) do
+			if entry.current and rolls(entry.current) == rolls(item) then
+				entry.worn = true
+				allocated, new = { entry }, { }
+				break
+			end
+		end
+		local full = item.limit and socketed >= item.limit
+		local tries = { }
+		for _, entry in ipairs(allocated) do
+			if not full or sameLimit(entry.current) then tries[#tries + 1] = entry end
+		end
+		for i = 1, full and 0 or math.min(#new, JEWEL_MAX_NEW_SOCKETS) do tries[#tries + 1] = new[i] end
+
+		local function with(run, entry)
+			return pickStats(run({ addNodes = entry.addNodes, repSlotName = entry.slot.slotName, repItem = item }, useFullDPS))
+		end
+		local slots, wanted = { }, { }
+		for _, entry in ipairs(tries) do
+			local path = { }
+			for _, step in ipairs(entry.addNodes and entry.node.path or { }) do
+				if step.id ~= entry.id then table.insert(path, 1, step.dn or step.name) end
+			end
+			if entry.points > 0 then wanted[entry.points] = true end
+			slots[#slots + 1] = {
+				slot = entry.slot.slotName, node_id = entry.id, points = entry.points, path = path,
+				equipped = entry.current and entry.current.name or nil, worn = entry.worn,
+				stats = with(calc, entry),
+				path_stats = #path > 0 and pickStats(calc({ addNodes = entry.addNodes }, useFullDPS)) or nil,
+			}
+		end
+		local noBarrage = withoutBarrage(build, function(run, calcedBase)
+			local after = { }
+			for _, entry in ipairs(tries) do after[entry.slot.slotName] = with(run, entry)[stat] end
+			return { before = pickStats(useFullDPS and run({ }, true) or calcedBase)[stat], after = after }
+		end)
+		-- withoutBarrage may have rebuilt the calculator's state: take a new one
+		calc = build.calcsTab:GetMiscCalculator()
+		return json.encode({
+			ok = true, jewel = true, item = item.name, unsupported = unsupportedItemLines(item),
+			dps_stat = stat, without_barrage = noBarrage, base = base, slots = slots,
+			elsewhere = next(wanted) and bestElsewhere(build, calc, stat, useFullDPS, wanted) or nil,
+		})
 	end
 end
 -- <<< END passive respec --------------------------------------------------------------------------

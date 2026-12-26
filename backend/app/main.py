@@ -1756,6 +1756,12 @@ def _session_local_changes(session_id: str | None) -> list[dict[str, Any]]:
 def _resolve_equip_slot(slot: str) -> tuple[str, str]:
     """``(paperdoll slot, PoB2 slot name)`` for either spelling of a slot."""
     cleaned = (slot or "").strip()
+    if cleaned.split(":")[0] == "jewel":
+        raise LocalChangeRefused(
+            "jewel_not_supported",
+            "Path of Assistant cannot put a jewel into the build. Socket it in PoB2 or in game, then press Refresh PoB2.",
+            status_code=400,
+        )
     paperdoll = normalise_slot(cleaned)
     if paperdoll in _PAPERDOLL_TO_POB_SLOT:
         return paperdoll, _PAPERDOLL_TO_POB_SLOT[paperdoll]

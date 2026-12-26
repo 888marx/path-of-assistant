@@ -244,7 +244,7 @@ _QUALIFIERS = frozenset(
     "threshold penetration magnitude duration reservation".split()
 )
 _KNOWN = _ELEMENTS | _ATTRIBUTES | _QUALIFIERS | frozenset(
-    "life mana spirit energy shield armour evasion resistance chaos elemental physical damage attack spell speed cast "
+    "life mana spirit energy shield runic ward armour evasion resistance chaos elemental physical damage attack spell speed cast "
     "movement critical hit chance bonus attribute level skill projectile melee rarity item accuracy block stun "
     "charge slot amount rate extra area effect bleed poison ignite shock chill freeze".split()
 )

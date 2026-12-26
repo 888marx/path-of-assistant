@@ -160,7 +160,7 @@ local json = l_require("dkjson")
 
 local STAT_KEYS = {
 	"FullDPS", "CombinedDPS", "TotalDPS", "AverageDamage",
-	"Life", "EnergyShield", "Mana", "Spirit", "Armour", "Evasion",
+	"Life", "EnergyShield", "Ward", "Mana", "Spirit", "Armour", "Evasion",
 	"FireResist", "ColdResist", "LightningResist", "ChaosResist",
 	"FireResistTotal", "ColdResistTotal", "LightningResistTotal", "ChaosResistTotal",
 	"TotalEHP",
@@ -745,6 +745,13 @@ function poa_gems()
 				entry.gems_only = effect.supportGemsOnly and true or nil
 			else
 				entry.types = sortedTypeNames(effect.skillTypes)
+				entry.skill_id = effect.id
+				if #(effect.statSets or { }) > 1 then
+					entry.parts = { }
+					for i, set in ipairs(effect.statSets) do
+						entry.parts[i] = (set.label or "") ~= "" and set.label or ("Part " .. i)
+					end
+				end
 				entry.minion_types = sortedTypeNames(effect.minionSkillTypes)
 				entry.unsupportable = effect.cannotBeSupported and true or nil
 				if maxLevel > 1 then entry.effects_max = gemEffectLines(gem, maxLevel, 0) end
@@ -792,6 +799,9 @@ function poa_skills()
 					local v = output[key]
 					if type(v) == "number" and v == v and v ~= 0 and math.abs(v) ~= math.huge then entry.stats[key] = v end
 				end
+				-- What minions deal is a separate output: without it their skill looks as if it had no damage
+				local minionDPS = output.Minion and output.Minion.CombinedDPS
+				if type(minionDPS) == "number" and minionDPS > 0 and minionDPS < math.huge then entry.stats.MinionDPS = minionDPS end
 			end
 		end
 		skills[#skills + 1] = entry
@@ -1063,7 +1073,7 @@ end
 -- Without variants it answers { slots = { { slot, item, runes, options }, ... } }; with them one answer per
 -- variant: its stats, false when PoB2 cannot calculate it, or "skipped" out of time. The loaded build is put back.
 local RUNE_STAT_KEYS = {
-	"FullDPS", "CombinedDPS", "TotalEHP", "Life", "EnergyShield", "Mana", "Armour", "Evasion", "Speed", "CritChance",
+	"FullDPS", "CombinedDPS", "TotalEHP", "Life", "EnergyShield", "Ward", "Mana", "Armour", "Evasion", "Speed", "CritChance",
 	"FireResist", "ColdResist", "LightningResist", "ChaosResist", "FireResistTotal", "ColdResistTotal", "LightningResistTotal",
 	"ChaosResistTotal", "MovementSpeedMod", "LifeRegen", "ManaRegen", "SpiritUnreserved", "Str", "ReqStr", "Dex", "ReqDex", "Int", "ReqInt",
 }

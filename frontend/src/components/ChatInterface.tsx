@@ -1896,6 +1896,14 @@ export default function ChatInterface() {
                                     </span>
                                   </span>
                                 )}
+                              {(loadedBuild.pob_stats.defence?.runic_ward ?? 0) > 0 && (
+                                <span title={ts("Runic Ward")}>
+                                  <span className="font-sans text-[9.5px] text-[#8c7873]">{ts("Runic Ward")} </span>
+                                  <span className="font-semibold text-[#7fd6c2]">
+                                    {Math.round(loadedBuild.pob_stats.defence?.runic_ward ?? 0).toLocaleString()}
+                                  </span>
+                                </span>
+                              )}
                             </div>
                           </div>
 

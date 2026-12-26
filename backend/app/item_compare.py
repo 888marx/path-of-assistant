@@ -290,6 +290,10 @@ def _extract_metrics_from_equipped(equipped: dict[str, Any]) -> dict[str, Any]:
             m = _POB_STAT_NUM_RE.search(line.split(":", 1)[1])
             if m:
                 defences["energy_shield"] = float(m.group(1))
+        elif low.startswith("runic ward:"):
+            m = _POB_STAT_NUM_RE.search(line.split(":", 1)[1])
+            if m:
+                defences["runic_ward"] = float(m.group(1))
         elif low.startswith("block chance:"):
             m = _POB_STAT_NUM_RE.search(line.split(":", 1)[1])
             if m:
@@ -583,7 +587,7 @@ def character_impact_from_pob(
         impact["dps_before_without_barrage"] = round(float(off_before or 0), 1)
         impact["dps_after_without_barrage"] = round(float(off_after), 1)
 
-    for key, label in (("Life", "life"), ("EnergyShield", "energy_shield"), ("TotalEHP", "ehp")):
+    for key, label in (("Life", "life"), ("EnergyShield", "energy_shield"), ("Ward", "runic_ward"), ("TotalEHP", "ehp")):
         b, a = _num(base, key), _num(after, key)
         if b is not None and a is not None:
             impact[f"{label}_before"] = round(b, 1)
@@ -745,7 +749,7 @@ def compare_item_against_build(
     cand_def = candidate.get("defences") or {}
     eq_def = eq_metrics.get("defences") or {}
     def_deltas: dict[str, float] = {}
-    for key in ("armour", "evasion_rating", "energy_shield", "block_chance", "spirit"):
+    for key in ("armour", "evasion_rating", "energy_shield", "runic_ward", "block_chance", "spirit"):
         c_val = cand_def.get(key)
         e_val = eq_def.get(key)
         if c_val is not None or e_val is not None:
@@ -770,7 +774,7 @@ def compare_item_against_build(
     cand_hi = candidate.get("highlights") or {}
     eq_hi = eq_metrics.get("highlights") or {}
     hi_deltas: dict[str, int] = {}
-    for key in ("max_life", "max_es", "max_mana", "spirit", "movement_speed"):
+    for key in ("max_life", "max_es", "max_ward", "max_mana", "spirit", "movement_speed"):
         diff = int(cand_hi.get(key, 0)) - int(eq_hi.get(key, 0))
         if diff != 0:
             hi_deltas[key] = diff

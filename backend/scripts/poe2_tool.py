@@ -10,6 +10,9 @@ Usage (from backend/):
   python scripts/poe2_tool.py support-gems --id <build id> [--skill "<skill>"] [--max-tier 1-5]
       Which supports raise a skill's damage: each one that fits is put into the skill in Path of Building 2.
       Without --skill the three skills with the most damage. --max-tier is the level of the uncut support gem.
+  python scripts/poe2_tool.py try-skill --id <build id> --skill "<skill>" [--instead-of "<skill of the build>"] [--level N] [--max-tier 1-5]
+      A skill the build does NOT have, calculated in a copy of the build in Path of Building 2, with its best supports.
+      --instead-of takes one of the build's skills out for it. support-gems does the same for a skill the build lacks.
   python scripts/poe2_tool.py runes --id <build id> [--slot "Weapon 1"] [--try "Weapon 1=<rune>, <rune>" ...]
       Runes measured in Path of Building 2 without socketing them: the best ones for each equipped item, or with --try
       the build with exactly those runes (name the rune of every socket of that item; None = empty).
@@ -67,6 +70,7 @@ from app.passive_respec import GOALS, MAX_POINTS, MODES
 from app.tools.equip_compared import equip_last_compared
 from app.tools.passive_respec_tool import respec_for_build, respec_for_session, stored_build_xml
 from app.rune_advice import rune_advice, try_runes
+from app.skill_trial import try_skill
 from app.support_advice import MAX_TIER, support_advice
 from app.tools.trade import EQUIPMENT_FILTERS, STAT_TYPE_ALIASES, STAT_TYPES, build_trade_search_link
 from app.tools.trade_price import price_check
@@ -131,6 +135,13 @@ def main() -> None:
     p_su.add_argument("--id", required=True)
     p_su.add_argument("--skill", default=None, help="One skill of the build; without it the three with the most damage")
     p_su.add_argument("--max-tier", type=int, default=None, choices=range(1, MAX_TIER + 1), help="Level of the uncut support gem")
+
+    p_sk2 = sub.add_parser("try-skill", help="A skill the loaded build does not have, measured with the installed PoB2")
+    p_sk2.add_argument("--id", required=True)
+    p_sk2.add_argument("--skill", required=True)
+    p_sk2.add_argument("--instead-of", default=None, help="The skill of the build it would replace")
+    p_sk2.add_argument("--level", type=int, default=None, help="Gem level; without it that of the replaced or main skill")
+    p_sk2.add_argument("--max-tier", type=int, default=None, choices=range(1, MAX_TIER + 1), help="Level of the uncut support gem")
 
     p_ru = sub.add_parser("runes", help="Runes for a loaded build, measured with the installed PoB2")
     p_ru.add_argument("--id", required=True)
@@ -203,13 +214,17 @@ def main() -> None:
             "desecrated, sanctum, skill). Text that could mean several stats is left out and listed in "
             "`stat_candidates`; repeat it with the exact text of one candidate.",
         )
+        p_trade.add_argument(
+            "--must-stat", dest="required_stats", action="append", default=[],
+            help="A mod every result must have, written like --stat. Repeatable; --min-matches does not count it.",
+        )
         for key in EQUIPMENT_FILTERS:
             p_trade.add_argument(f"--min-{key.replace('_', '-')}", dest=f"min_{key}", type=float, default=None)
             p_trade.add_argument(f"--max-{key.replace('_', '-')}", dest=f"max_{key}", type=float, default=None)
         p_trade.add_argument("--max-level", type=int, default=None, help="Max required character level")
         p_trade.add_argument("--min-item-level", type=int, default=None)
         p_trade.add_argument("--corrupted", choices=["yes", "no"], default=None)
-        p_trade.add_argument("--min-matches", type=int, default=None, help="At least N of the --stat mods instead of all")
+        p_trade.add_argument("--min-matches", type=int, default=None, help="At least N of the --stat mods instead of all (--must-stat mods always match)")
         p_trade.add_argument("--max-price", type=float, default=None)
         p_trade.add_argument("--currency", dest="price_currency", default=None, help="exalted (default), divine, chaos...")
         p_trade.add_argument(
@@ -262,7 +277,18 @@ def main() -> None:
         out = stored_build_xml(args.id)
         if isinstance(out, str):
             try:
-                out = support_advice(out, pob_engine, args.skill, args.max_tier)
+                build_xml, out = out, support_advice(out, pob_engine, args.skill, args.max_tier)
+                if out.get("error") == "unknown_skill":
+                    # Not in the build: calculate it in a copy instead of giving up
+                    trial = try_skill(build_xml, pob_engine, args.skill, max_tier=args.max_tier)
+                    out = trial if trial.get("ok") else out
+            finally:
+                pob_engine.shutdown()
+    elif args.cmd == "try-skill":
+        out = stored_build_xml(args.id)
+        if isinstance(out, str):
+            try:
+                out = try_skill(out, pob_engine, args.skill, args.instead_of, args.level, args.max_tier)
             finally:
                 pob_engine.shutdown()
     elif args.cmd == "runes":
@@ -333,9 +359,9 @@ def main() -> None:
         }
         if args.corrupted:
             spec["corrupted"] = args.corrupted == "yes"
-        stats = [split_stat_type(raw) for raw in args.stats]
-        if stats:
-            spec["stats"] = stats
+        for key in ("stats", "required_stats"):
+            if key in spec:
+                spec[key] = [split_stat_type(raw) for raw in spec[key]]
         if args.cmd == "trade-price":
             out = asyncio.run(price_check(spec))
         elif args.build_id and args.slot:

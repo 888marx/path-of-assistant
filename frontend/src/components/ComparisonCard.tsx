@@ -276,6 +276,7 @@ export default function ComparisonCard({
               [
                 [ts("Life"), character.life_before, character.life_after],
                 ["ES", character.energy_shield_before, character.energy_shield_after],
+                [ts("Runic Ward"), character.runic_ward_before, character.runic_ward_after],
                 ["EHP", character.ehp_before, character.ehp_after],
               ] as [string, number | undefined, number | undefined][]
             )

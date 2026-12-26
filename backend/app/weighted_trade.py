@@ -120,7 +120,7 @@ def _weigh(build_xml: str, slot: str, max_level: int | None) -> tuple[dict[str, 
     return (filters, "") if filters else (None, "no_weights")
 
 
-_SEARCH_FILTERS = ("category", "item_name", "base_type", "stats")
+_SEARCH_FILTERS = ("category", "item_name", "base_type", "stats", "required_stats")
 
 
 async def build_trade_link(build_id: str, slot: str, spec: dict[str, Any], build_link: BuildLink) -> dict[str, Any]:

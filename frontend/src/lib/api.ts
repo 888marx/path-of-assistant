@@ -205,6 +205,7 @@ export interface PoBCalculatedStats {
     life?: number | null;
     life_unreserved?: number | null;
     energy_shield?: number | null;
+    runic_ward?: number | null;
     mana?: number | null;
     mana_unreserved?: number | null;
     spirit?: number | null;
@@ -574,6 +575,8 @@ export interface OverlayCharacterImpact {
   life_after?: number;
   energy_shield_before?: number;
   energy_shield_after?: number;
+  runic_ward_before?: number;
+  runic_ward_after?: number;
   ehp_before?: number;
   ehp_after?: number;
   resistances: Record<string, { before: number; after: number }>;

@@ -95,6 +95,8 @@ const STAT_LABELS: Record<string, string> = {
   evasion: "Evasion Rating",
   energy_shield: "Energy Shield",
   max_es: "Energy Shield",
+  runic_ward: "Runic Ward",
+  max_ward: "Runic Ward",
   block_chance: "Block Chance",
   spirit: "Spirit",
   max_life: "Life",

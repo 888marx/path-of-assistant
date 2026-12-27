@@ -1072,6 +1072,168 @@ function poa_support_conditions(argText)
 	return json.encode({ ok = true, supports = supports })
 end
 
+-- What a buff brings with it, or needs, that PoB2's Config has off: { granted = mods, enemy = mods, needed = mods, one = mods,
+-- labels = { ... }, needs = { ... }, counted = { ... } }. `granted` belongs to the buff (Combat Frenzy's Frenzy Charges, a planted
+-- Banner), `needed` must come from elsewhere (the charges Charge Regulation uses), `enemyBase` is what the enemy is anyway. `one` is `granted` with a single charge.
+local CHARGES = { "Frenzy", "Power", "Endurance" }
+local buffOptions
+local function buffStates(build, env, skill)
+	local effect = skill.activeEffect.grantedEffect
+	local out = { granted = new("ModList"):ModList(), enemy = new("ModList"):ModList(), needed = new("ModList"):ModList(), one = new("ModList"):ModList(),
+		enemyBase = new("ModList"):ModList(), labels = { }, needs = { }, counted = { } }
+	local limited, stats = { }, { }
+	local function read(mods)
+		for _, mod in ipairs(mods or { }) do
+			if mod.name == "Condition:CanWither" then
+				out.enemy:NewMod("Multiplier:WitheredStack", "BASE", 10, "Config")
+				out.labels[#out.labels + 1] = "10 Withered on the enemy"
+			end
+			for _, tag in ipairs(mod) do
+				if tag.type == "Multiplier" and tag.var == "EnemyPresenceSeconds" and not limited[tag.var] then
+					-- Attrition grows with every second a rare or unique enemy has been near; its limit takes longer than most fights
+					out.enemy:NewMod("Multiplier:EnemyPresenceSeconds", "BASE", 30, "Config")
+					-- The build's own bonuses against such enemies are not its gain: on in the comparison too
+					out.enemy:NewMod("Condition:RareOrUnique", "FLAG", true, "Config")
+					out.enemyBase:NewMod("Condition:RareOrUnique", "FLAG", true, "Config")
+					out.labels[#out.labels + 1] = "a rare or unique enemy in your Presence for 30 seconds"
+				end
+				if tag.type == "Multiplier" and tag.var and (tag.limit or tag.limitVar) then limited[tag.var] = true end
+				for _, stat in ipairs(tag.type == "StatThreshold" and (tag.statList or { tag.stat }) or { }) do stats[stat] = true end
+			end
+		end
+	end
+	for _, buff in ipairs(skill.buffList or { }) do read(buff.modList) end
+	read(skill.baseSkillModList)
+	for _, kind in ipairs(CHARGES) do
+		local flag, name = "Condition:Use" .. kind .. "Charges", kind .. " Charges"
+		local grants = effect.skillTypes[SkillType.GeneratesCharges] and (effect.description or ""):find(kind .. " Charge", 1, true)
+		if grants or stats[kind .. "Charges"] then
+			if env.modDB:Flag(nil, flag) then
+				out.counted[#out.counted + 1] = name
+			else
+				local at = ("%s at maximum (%d)"):format(name, env.player.output[kind .. "ChargesMax"] or 0)
+				local list = grants and out.labels or out.needs
+				list[#list + 1] = at
+				;(grants and out.granted or out.needed):NewMod(flag, "FLAG", true, "Config")
+				if grants then
+					out.one:NewMod(flag, "FLAG", true, "Config")
+					out.one:NewMod(kind .. "Charges", "OVERRIDE", 1, "Config")
+				end
+			end
+		end
+	end
+	buffOptions = buffOptions or LoadModule("Modules/ConfigOptions")
+	for _, option in ipairs(buffOptions) do
+		local mine = false
+		for _, name in ipairs(type(option.ifSkill) == "table" and option.ifSkill or { option.ifSkill }) do mine = mine or name == effect.name end
+		if mine and option.apply and build.configTab.input[option.var] == nil then
+			local value, label = nil, StripEscapes(tostring(option.label or option.var)):gsub("[:?]%s*$", "")
+			if option.type == "check" then
+				value = true
+			elseif option.type == "count" or option.type == "countAllowZero" then
+				-- A number is only known when PoB2 has a usual one or caps it itself
+				local var
+				pcall(option.apply, 1, { NewMod = function(_, name) var = var or tostring(name):match("^Multiplier:(.+)$") end }, { NewMod = function() end })
+				value = option.defaultState or (var and limited[var] and 1000) or option.defaultPlaceholderState
+				label = label .. (value == 1000 and ": maximum" or (": %s"):format(tostring(value)))
+			end
+			if value and pcall(option.apply, value, out.granted, out.enemy, build) then out.labels[#out.labels + 1] = label end
+		end
+	end
+	return out
+end
+
+-- The build's main skill and defences with one more buff skill in the build: what a Spirit skill would add.
+-- argText is JSON: { gems = { { id, level }, ... }, without = <socket group number to take out> or nil, budget_ms }.
+-- One answer per gem: "skipped" out of time, false when PoB2 cannot calculate it, else { stats, effects (its text at that level), disabled, modelled } and with
+-- conditions PoB2's Config has off (buffStates) `active`, `active_one_charge` and, when part of them is not the buff's doing, `active_base`.
+-- The loaded build is put back afterwards.
+local BUFF_STAT_KEYS = { "CombinedDPS", "TotalEHP", "Life", "EnergyShield", "Mana", "Armour", "Evasion", "BlockChance", "LifeRegen",
+	"MovementSpeedMod", "FireResist", "ColdResist", "LightningResist", "ChaosResist", "SpiritUnreserved",
+	"Str", "ReqStr", "Dex", "ReqDex", "Int", "ReqInt" }
+function poa_try_buffs(argText)
+	local args = json.decode(argText)
+	local build = currentBuild()
+	if not build or not build.skillsTab then return json.encode({ ok = false, error = "No build loaded." }) end
+	local groups, calcs = build.skillsTab.socketGroupList, build.calcsTab.calcs
+	local without = groups[tonumber(args.without) or 0]
+	local count, wasEnabled = #groups, without and without.enabled
+	local deadline = os.clock() + (tonumber(args.budget_ms) or 30000) / 1000
+	local function calculate()
+		wipeGlobalCache()
+		local env = calcs.initEnv(build, "CALCULATOR")
+		calcs.perform(env)
+		local stats = { }
+		for _, key in ipairs(BUFF_STAT_KEYS) do
+			local v = env.player.output[key]
+			if type(v) == "number" and v == v and math.abs(v) ~= math.huge then stats[key] = v end
+		end
+		local minion = env.player.output.Minion
+		if minion and type(minion.CombinedDPS) == "number" then stats.MinionDPS = minion.CombinedDPS end
+		return stats, env
+	end
+	local function calculateWith(granted, enemy, needed)
+		local missing = { self = { }, enemy = { } }
+		for _, mods in ipairs({ granted, needed }) do
+			for _, mod in ipairs(mods) do table.insert(missing.self, mod) end
+		end
+		for _, mod in ipairs(enemy) do table.insert(missing.enemy, mod) end
+		local ok, stats = withConditions(build, missing, function() return (calculate()) end)
+		return ok and stats or nil
+	end
+	local function one(gem)
+		local gemData = assert(data.gems[gem.id], "unknown gem")
+		local group = { label = "", enabled = true, set1 = true, set2 = true, set3 = true, mainActiveSkill = 1, mainActiveSkillCalcs = 1, gemList = { {
+			level = tonumber(gem.level) or 1, quality = 0, count = 1, enabled = true, enableGlobal1 = true, enableGlobal2 = true,
+			gemId = gem.id, nameSpec = gemData.name, statSet = { }, statSetCalcs = { }, skillMinionSkillStatSetIndexLookup = { },
+		} } }
+		build.skillsTab:ProcessSocketGroup(group)
+		groups[count + 1] = group
+		if without then without.enabled = false end
+		local stats, env = calculate()
+		local entry, skill = { stats = stats, effects = gemEffectLines(gemData, tonumber(gem.level) or 1, 0) }, nil
+		for _, active in ipairs(env.player.activeSkillList) do
+			if active.socketGroup == group then skill = skill or active end
+		end
+		if not skill then entry.modelled = false return entry end
+		entry.disabled = skill.activeEffect.statSet.skillFlags.disable and true or false
+		entry.modelled = #(skill.buffList or { }) > 0
+		if entry.disabled then return entry end
+		local states = buffStates(build, env, skill)
+		entry.counted = states.counted
+		if #states.labels + #states.needs > 0 then
+			entry.labels, entry.needs = states.labels, states.needs
+			entry.active = calculateWith(states.granted, states.enemy, states.needed)
+			if #states.one > 0 then entry.active_one_charge = calculateWith(states.one, states.enemy, states.needed) end
+			if #states.needs + #states.enemyBase > 0 then
+				groups[count + 1] = nil
+				if without then without.enabled = wasEnabled end
+				entry.active_base = calculateWith({ }, states.enemyBase, states.needed)
+			end
+		end
+		return entry
+	end
+	local function restore()
+		groups[count + 1] = nil
+		if without then without.enabled = wasEnabled end
+	end
+	local ok, base = pcall(function() return (calculate()) end)
+	if not ok then return json.encode({ ok = false, error = tostring(base):sub(1, 300) }) end
+	local results = { }
+	for i, gem in ipairs(args.gems or { }) do
+		if os.clock() > deadline then
+			results[i] = "skipped"
+		else
+			local done, entry = pcall(one, gem)
+			restore()
+			results[i] = done and entry or false
+			if not done and args.debug then results[i] = { error = tostring(entry) } end
+		end
+	end
+	wipeGlobalCache()
+	return json.encode({ ok = true, base = base, results = results })
+end
+
 -- Runes: which fit the equipped items, and the build's stats with others in the sockets.
 -- argText is JSON: { variants = { { ["<PoB2 slot name>"] = { "<rune name>" or "None", ... }, ... }, ... }, budget_ms }.
 -- Without variants it answers { slots = { { slot, item, runes, options }, ... } }; with them one answer per

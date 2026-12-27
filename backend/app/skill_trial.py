@@ -7,6 +7,7 @@ into the build's XML, in place of the skill it would replace or as one more, and
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -15,6 +16,21 @@ from app.support_advice import MIN_GAIN, SHORTLIST, _dps, _effects, _families, _
 
 DEFAULT_SOCKETS = 2  # a build without any supported skill to go by
 MAX_PARTS = 6
+BUFF_BUDGET_S = 30.0
+_BUFF_STATS = (
+    ("EnergyShield", "energy_shield"), ("Armour", "armour"), ("Evasion", "evasion"), ("Life", "life"), ("Mana", "mana"),
+    ("BlockChance", "block_chance"), ("LifeRegen", "life_regen"), ("FireResist", "fire_resistance"), ("ColdResist", "cold_resistance"),
+    ("LightningResist", "lightning_resistance"), ("ChaosResist", "chaos_resistance"), ("MovementSpeedMod", "movement_speed"),
+)
+_BUFF_NOTE = (
+    "Calculated by PoB2 in the build with the skill added; nothing was changed. `now` is the change with PoB2's Config as it is, "
+    "`while_active` the change while what is in `with` holds (charges the skill gives, a planted banner, its stacks): PoB2 does not know how "
+    "much of the time that is, so say it is the value while active, never the average. `with_one_charge` is the same with a single charge, the careful "
+    "number for a skill that gives a charge every few seconds or when another skill uses the charges up. `needs` must come from "
+    "another source: without it the skill gives nothing. `not_calculated` skills have no calculation in PoB2: 0 there says nothing about their worth, "
+    "judge them by their text. `no_change_in_pob` skills change nothing PoB2 counts for this build and main skill; their own hits "
+    "(the heralds' explosions) and what needs Rage, Poison or Bleeding the build lacks are not in that 0."
+)
 _NOTE = (
     "Calculated by PoB2 in a copy of the build, with the build's gear, passives and Config; nothing was changed. `parts` are the "
     "separate hits of the skill, never add them up: PoB2 does not know which of them land. `dps` is PoB2's number, and "
@@ -144,6 +160,115 @@ def _best_supports(skill: _Skill, candidates: list[dict[str, Any]], sockets: int
     return list(chosen.values()), conditional[:4]
 
 
+def _free_level(gem: dict[str, Any], model: dict[str, Any] | None) -> int:
+    level = next((g.get("level") for g in (model or {}).get("gems", []) if not g.get("support")), None) or gem.get("max_level") or 1
+    return min(int(level), gem.get("max_level") or 40)
+
+
+def _buff_change(stats: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {"dps_percent": _percent(_dps(stats), _dps(base)), "ehp_percent": _percent(stats.get("TotalEHP", 0), base.get("TotalEHP", 0))}
+    changes = {
+        label: [round(base.get(key, 0), 2), round(stats.get(key, 0), 2)]
+        for key, label in _BUFF_STATS if abs(stats.get(key, 0) - base.get(key, 0)) >= 0.01
+    }
+    return {**out, "changes": changes} if changes else out
+
+
+def _buff_row(gem: dict[str, Any], level: int, result: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
+    """What PoB2 says ``gem`` does for the build: as its Config is, and while the skill is at work."""
+    stats = result["stats"]
+    row: dict[str, Any] = {"skill": gem["name"], "level": level}
+    if spirit := round(base.get("SpiritUnreserved", 0) - stats.get("SpiritUnreserved", 0)):
+        row["spirit"] = spirit
+    row["effects"] = _effects({"effects": result.get("effects") or gem.get("effects")})
+    if missing := _missing_attributes(stats):
+        row["missing_attributes"] = missing
+    row["now"] = _buff_change(stats, base)
+    if active := result.get("active"):
+        row["with"] = result.get("labels") or []
+        row["while_active"] = _buff_change(active, result.get("active_base") or base)
+        if one := result.get("active_one_charge"):
+            row["with_one_charge"] = _buff_change(one, result.get("active_base") or base)
+    for key, label in (("needs", "needs"), ("counted", "already_on_in_config")):
+        if result.get(key):
+            row[label] = result[key]
+    changed = any(any(v for k, v in row[key].items()) for key in ("now", "while_active") if key in row)
+    if not changed and not result.get("modelled"):
+        row["not_calculated"] = True
+    return row
+
+
+def _short_effects(effects: list[str]) -> str:
+    """The effect text without the cost lines, cut: enough to judge a skill that has no numbers."""
+    text = " / ".join(e for e in effects if not e.startswith(("Reservation:", "Cast Time:", "Cost:", "Must be", "[")))
+    return text if len(text) <= 200 else text[:197].rstrip() + "..."
+
+
+def _gain(row: dict[str, Any], key: str) -> float:
+    return max(row[state][key] for state in ("now", "while_active") if state in row)
+
+
+def _spirit_cost(gem: dict[str, Any]) -> int:
+    match = re.search(r"Reservation: (\d+) Spirit", _effects(gem))
+    return int(match.group(1)) if match else 0
+
+
+def spirit_skills(build_xml: str, engine: Any, level: int | None = None) -> dict[str, Any]:
+    """Every Spirit skill the build's free Spirit pays for, by what PoB2 says it adds to damage and defences."""
+    gems = load_gems()
+    details = engine.skill_details(build_xml) if gems else None
+    unavailable = {"ok": False, "error": "not_available", "message": "Path of Building 2 could not calculate this build."}
+    if not gems or not details:
+        return unavailable
+    own = {_skill_name(e) for e in details if e.get("enabled")}
+    main = next((e for e in details if e.get("main")), None)
+    skills = [
+        g for g in gems
+        if "HasReservation" in (g.get("types") or []) and g["name"] not in own and "{" not in g["name"]
+        and not any(g.get(k) for k in ("support", "from_item", "from_tree", "hidden", "legacy"))
+    ]
+    levels = [max(1, min(level, g.get("max_level") or 40)) if level else _free_level(g, main) for g in skills]
+    tried = engine.try_buffs(build_xml, [{"id": g["id"], "level": n} for g, n in zip(skills, levels)], BUFF_BUDGET_S)
+    if not tried:
+        return unavailable
+    base = tried["base"]
+    free = base.get("SpiritUnreserved", 0)
+    damage, defence, nothing, unknown, minions, too_much, wrong_weapon, failed = ([] for _ in range(8))
+    for gem, gem_level, result in zip(skills, levels, tried["results"]):
+        if not result:
+            failed.append(gem["name"])
+        elif result.get("disabled"):
+            wrong_weapon.append(gem["name"])
+        elif result["stats"].get("SpiritUnreserved", 0) < min(0, free) or (gem.get("minion_types") and _spirit_cost(gem) > free) or free <= 0:
+            too_much.append(f"{gem['name']} ({_spirit_cost(gem) or '?'})")
+        elif gem.get("minion_types"):
+            minions.append(gem["name"])
+        else:
+            row = _buff_row(gem, gem_level, result, base)
+            text = _short_effects(result.get("effects") or gem.get("effects") or [])
+            if _gain(row, "dps_percent") >= MIN_GAIN * 100:
+                damage.append(row)
+            elif _gain(row, "ehp_percent") >= MIN_GAIN * 100 or any("changes" in row.get(s, {}) for s in ("now", "while_active")):
+                defence.append(row)
+            elif row.get("not_calculated"):
+                unknown.append({"skill": gem["name"], "effects": text})
+            else:
+                nothing.append({"skill": gem["name"], "effects": text, **{k: row[k] for k in ("with", "needs", "already_on_in_config") if k in row}})
+    damage.sort(key=lambda row: -_gain(row, "dps_percent"))
+    defence.sort(key=lambda row: -_gain(row, "ehp_percent"))
+    out = {
+        "ok": True, "source": "Path of Building 2", "free_spirit": free, "main_skill": _skill_name(main) if main else None,
+        "dps": round(_dps(base)), "ehp": round(base.get("TotalEHP", 0)), "raise_damage": damage, "raise_defences": defence,
+        "no_change_in_pob": nothing, "not_calculated": unknown, "minion_skills": minions, "need_more_spirit": too_much,
+        "need_another_weapon": wrong_weapon, "failed": failed, "note": _BUFF_NOTE + _barrage_note(own),
+    }
+    return {k: v for k, v in out.items() if v not in (None, []) or k in ("raise_damage", "raise_defences")}
+
+
+def _barrage_note(own: set[str]) -> str:
+    return " The DPS is that of shots Barrage empowers, so Frenzy Charges Barrage uses up count only for those shots." if "Barrage" in own else ""
+
+
 def try_skill(
     build_xml: str, engine: Any, skill: str, instead_of: str | None = None, level: int | None = None, max_tier: int | None = None
 ) -> dict[str, Any]:
@@ -237,5 +362,13 @@ def try_skill(
             out["effect_on_main_skill"] = {
                 "skill": _skill_name(main), "dps_before": round(before_dps), "dps_after": round(after_dps), "dps_percent": _percent(after_dps, before_dps),
             }
+    if "no_damage" in out and set(gem.get("types") or []) & {"HasReservation", "Buff"}:
+        tried = engine.try_buffs(build_xml, [{"id": gem["id"], "level": level}], BUFF_BUDGET_S, old["index"] if old else None)
+        result = tried["results"][0] if tried else None
+        if result and not result.get("disabled"):
+            row = _buff_row(gem, level, result, tried["base"])
+            out["as_a_buff"] = {k: v for k, v in row.items() if k not in ("skill", "level")}
+            out["note"] = _BUFF_NOTE + _barrage_note({_skill_name(e) for e in own})
+            return {k: v for k, v in out.items() if v is not None}
     out["note"] = _NOTE
     return {k: v for k, v in out.items() if v is not None}

@@ -10,6 +10,8 @@ from app.agent import BASE_SYSTEM_PROMPT, _describe_agy_tool
 from app.pob_engine import PobEngine, find_pob2_install
 from scripts import poe2_tool
 
+SPIRIT = ["Buff", "HasReservation"]
+
 GEMS = [
     {"id": "G/Arrow", "name": "Lightning Arrow", "skill_id": "ArrowPlayer", "types": ["Attack"], "max_level": 20},
     {"id": "G/Freezing", "name": "Freezing Salvo", "skill_id": "FreezingPlayer", "types": ["Attack"], "max_level": 20},
@@ -121,6 +123,69 @@ def test_support_gems_falls_back_to_a_trial_for_a_skill_the_build_lacks(monkeypa
     assert json.loads(capsys.readouterr().out) == {"ok": True, "skill": "Magnetic Salvo", "same": True}
 
 
+class SpiritPob(FakePob):
+    """Answers like PoB2 for each kind of Spirit skill; the build has 40 Spirit left."""
+
+    base = {"CombinedDPS": 1000, "TotalEHP": 500, "SpiritUnreserved": 40}
+    answers = {
+        "Frenzy": {"modelled": True, "labels": ["Frenzy Charges at maximum (3)"], "active": {"CombinedDPS": 1750},
+                   "active_one_charge": {"CombinedDPS": 1250}},
+        "Regulation": {"modelled": True, "needs": ["Frenzy Charges at maximum (3)"], "active": {"CombinedDPS": 1925}, "active_base": {"CombinedDPS": 1750}},
+        "Banner": {"modelled": True, "labels": ["Is Banner Planted"], "active": {"TotalEHP": 550, "Evasion": 90}},
+        "Ghost": {"modelled": False},
+        "Alchemist": {"modelled": True},
+        "Shield": {"modelled": False, "disabled": True},
+        "Dear": {"modelled": True, "stats": {"SpiritUnreserved": -20}},
+        "Broken": None,
+    }
+
+    def try_buffs(self, _xml, gems, _budget, without=None):
+        self.without = without
+        results = []
+        for gem in gems:
+            answer = self.answers[gem["id"]]
+            if answer is None:
+                results.append(None)
+                continue
+            full = {k: ({**self.base, "SpiritUnreserved": 10, **v} if k.startswith(("active", "stats")) else v) for k, v in answer.items()}
+            results.append({"stats": {**self.base, "SpiritUnreserved": 10}, **full})
+        return {"base": self.base, "results": results}
+
+
+@pytest.fixture
+def spirit_gems(monkeypatch):
+    spirit = [{"id": n, "name": n, "types": SPIRIT, "max_level": 20, "effects": ["Reservation: 30 Spirit", f"does {n}"]} for n in SpiritPob.answers]
+    monkeypatch.setattr(skill_trial, "load_gems", lambda: [*GEMS, *spirit])
+
+
+def test_free_spirit_is_spent_by_what_each_skill_gives_while_it_is_active(spirit_gems):
+    out = skill_trial.spirit_skills(BUILD, SpiritPob())
+    assert out["free_spirit"] == 40
+    frenzy, regulation = out["raise_damage"]
+    assert frenzy["skill"] == "Frenzy" and frenzy["spirit"] == 30 and frenzy["now"]["dps_percent"] == 0
+    assert frenzy["while_active"]["dps_percent"] == 75.0 and frenzy["with_one_charge"]["dps_percent"] == 25.0
+    # The charges come from elsewhere, so what they give by themselves is not this skill's gain
+    assert regulation["while_active"]["dps_percent"] == 10.0 and regulation["needs"] == ["Frenzy Charges at maximum (3)"]
+    assert [r["skill"] for r in out["raise_defences"]] == ["Banner"]
+    assert out["raise_defences"][0]["while_active"]["changes"] == {"evasion": [0, 90]}
+    assert out["not_calculated"] == [{"skill": "Ghost", "effects": "does Ghost"}]
+    assert [r["skill"] for r in out["no_change_in_pob"]] == ["Alchemist"]
+    assert out["need_another_weapon"] == ["Shield"] and out["need_more_spirit"] == ["Dear (30)"] and out["failed"] == ["Broken"]
+
+
+def test_a_buff_on_trial_is_measured_while_it_is_active(spirit_gems):
+    engine = SpiritPob()
+    out = skill_trial.try_skill(BUILD, engine, "Frenzy", "Freezing Salvo")
+    assert out["as_a_buff"]["with_one_charge"]["dps_percent"] == 25.0 and engine.without == 2
+    assert skill_trial.try_skill(BUILD, engine, "Ghost")["as_a_buff"]["not_calculated"] is True
+
+
+def test_the_chat_never_sends_the_player_to_the_config_for_a_buff():
+    assert "NEVER say that a buff cannot be measured" in BASE_SYSTEM_PROMPT
+    command = {"command": "python scripts/poe2_tool.py spirit-skills --id x"}
+    assert _describe_agy_tool("run_command", command) == "Trying the skill in Path of Building 2..."
+
+
 def test_the_chat_must_calculate_a_skill_before_it_calls_it_incalculable():
     assert "NEVER say that such a skill cannot be calculated" in BASE_SYSTEM_PROMPT
     assert "never say PoB2 does not calculate it" in BASE_SYSTEM_PROMPT
@@ -144,5 +209,39 @@ def test_real_pob2_calculates_a_skill_the_build_does_not_have(monkeypatch):
         assert out["ok"] and out["level"] == 10 and out["instead_of"]["dps"] > 0
         assert max(p["dps"] for p in out["with_best_supports"]["parts"]) > 0 and out["with_best_supports"]["supports"]
         assert next(g for g in gems if g["name"] == "Magnetic Salvo")["parts"] == ["Impact", "Explosion"]
+    finally:
+        engine.shutdown()
+
+
+@pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
+def test_real_pob2_switches_on_what_a_spirit_skill_brings():
+    gem = '<Gem enabled="true" enableGlobal1="true" enableGlobal2="true" level="10" quality="0" nameSpec="{}"/>'
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<PathOfBuilding2>'
+        '<Build level="90" className="Ranger" ascendClassName="None" targetVersion="0_1" mainSocketGroup="1"/>'
+        '<Items activeItemSet="1"><Item id="1">\nRarity: NORMAL\nCrude Bow\n</Item>'
+        '<ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items><Skills activeSkillSet="1"><SkillSet id="1">'
+        f'<Skill enabled="true" mainActiveSkill="1">{gem.format("Lightning Arrow")}</Skill>'
+        f'<Skill enabled="true" mainActiveSkill="1">{gem.format("Barrage")}</Skill></SkillSet></Skills><Tree/><Config/></PathOfBuilding2>'
+    )
+    engine = PobEngine()
+    try:
+        by_name = {g["name"]: g for g in engine.all_gems()}
+        names = ["Combat Frenzy", "War Banner", "Charge Regulation", "Attrition", "Wind Dancer", "Ghost Dance"]
+        first = engine.skill_details(xml)
+        out = engine.try_buffs(xml, [{"id": by_name[n]["id"], "level": 10} for n in names], 30)
+        dps = out["base"]["CombinedDPS"]
+        frenzy, banner, regulation, attrition, dancer, ghost = out["results"]
+        assert dps > 0 and frenzy["stats"]["CombinedDPS"] == dps
+        assert dps < frenzy["active_one_charge"]["CombinedDPS"] < frenzy["active"]["CombinedDPS"]
+        assert banner["active"]["CombinedDPS"] > dps and banner["labels"] == ["Is Banner Planted"]
+        # 1% more for every 2 of the 30 seconds
+        assert attrition["active"]["CombinedDPS"] / attrition["active_base"]["CombinedDPS"] == pytest.approx(1.15, abs=0.01)
+        assert any("up to 49%" in line for line in attrition["effects"])
+        assert regulation["needs"] and regulation["active"]["CombinedDPS"] > regulation["active_base"]["CombinedDPS"] > dps
+        assert dancer["active"]["Evasion"] > out["base"]["Evasion"]
+        assert ghost["modelled"] is False and "active" not in ghost
+        # Nothing stays switched on in the loaded build
+        assert engine.skill_details(xml) == first
     finally:
         engine.shutdown()

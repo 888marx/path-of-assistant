@@ -13,6 +13,8 @@ Usage (from backend/):
   python scripts/poe2_tool.py try-skill --id <build id> --skill "<skill>" [--instead-of "<skill of the build>"] [--level N] [--max-tier 1-5]
       A skill the build does NOT have, calculated in a copy of the build in Path of Building 2, with its best supports.
       --instead-of takes one of the build's skills out for it. support-gems does the same for a skill the build lacks.
+  python scripts/poe2_tool.py spirit-skills --id <build id> [--level N]
+      Every Spirit skill the build's free Spirit pays for, measured in Path of Building 2: damage and defences now and while active.
   python scripts/poe2_tool.py runes --id <build id> [--slot "Weapon 1"] [--try "Weapon 1=<rune>, <rune>" ...]
       Runes measured in Path of Building 2 without socketing them: the best ones for each equipped item, or with --try
       the build with exactly those runes (name the rune of every socket of that item; None = empty).
@@ -70,7 +72,7 @@ from app.passive_respec import GOALS, MAX_POINTS, MODES
 from app.tools.equip_compared import equip_last_compared
 from app.tools.passive_respec_tool import respec_for_build, respec_for_session, stored_build_xml
 from app.rune_advice import rune_advice, try_runes
-from app.skill_trial import try_skill
+from app.skill_trial import spirit_skills, try_skill
 from app.support_advice import MAX_TIER, support_advice
 from app.tools.trade import EQUIPMENT_FILTERS, STAT_TYPE_ALIASES, STAT_TYPES, build_trade_search_link
 from app.tools.trade_price import price_check
@@ -142,6 +144,10 @@ def main() -> None:
     p_sk2.add_argument("--instead-of", default=None, help="The skill of the build it would replace")
     p_sk2.add_argument("--level", type=int, default=None, help="Gem level; without it that of the replaced or main skill")
     p_sk2.add_argument("--max-tier", type=int, default=None, choices=range(1, MAX_TIER + 1), help="Level of the uncut support gem")
+
+    p_sp = sub.add_parser("spirit-skills", help="What the loaded build's free Spirit could buy, measured with the installed PoB2")
+    p_sp.add_argument("--id", required=True)
+    p_sp.add_argument("--level", type=int, default=None, help="Gem level; without it that of the main skill")
 
     p_ru = sub.add_parser("runes", help="Runes for a loaded build, measured with the installed PoB2")
     p_ru.add_argument("--id", required=True)
@@ -289,6 +295,13 @@ def main() -> None:
         if isinstance(out, str):
             try:
                 out = try_skill(out, pob_engine, args.skill, args.instead_of, args.level, args.max_tier)
+            finally:
+                pob_engine.shutdown()
+    elif args.cmd == "spirit-skills":
+        out = stored_build_xml(args.id)
+        if isinstance(out, str):
+            try:
+                out = spirit_skills(out, pob_engine, args.level)
             finally:
                 pob_engine.shutdown()
     elif args.cmd == "runes":

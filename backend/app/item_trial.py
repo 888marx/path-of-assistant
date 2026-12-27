@@ -18,10 +18,13 @@ _CHANGES = {
     "Evasion": "evasion", "FireResistTotal": "fire_resistance", "ColdResistTotal": "cold_resistance",
     "LightningResistTotal": "lightning_resistance", "ChaosResistTotal": "chaos_resistance",
     "LifeRegen": "life_regen", "ManaRegen": "mana_regen", "MovementSpeedMod": "movement_speed",
+    "Str": "strength", "Dex": "dexterity", "Int": "intelligence",
 }
 _NOTE = (
     "Whole-character results from PoB2 with the build's main skill and Config, against what is worn in that slot now. Resistances "
     "under `changes` are uncapped totals: above the maximum (usually 75) more does nothing. Nothing was changed in the build. "
+    "`attributes_short`: with this item the character no longer meets the attribute requirements of the gear and gems it wears, and what "
+    "needs them stops working. The numbers above do not show that. Say it first, with how much is missing. "
     "`not_calculated` lists mods PoB2 left out of these numbers: estimate those yourself and say that part is your estimate."
 )
 # PoB2's own notes in front of a mod line: {crafted}, {tags:life}, {range:0.5}
@@ -99,13 +102,15 @@ def _slot_row(result: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
     row = {
         "slot": entry.get("slot"), "replaces": entry.get("equipped"), "verdict": _verdict(impact.get("dps_pct"), ehp),
         **{k: impact.get(k) for k in ("dps_before", "dps_after", "dps_pct", "dps_before_without_barrage", "dps_after_without_barrage", "ehp_before", "ehp_after")},
-        "ehp_pct": ehp, "resistances": impact.get("resistances"),
+        "ehp_pct": ehp, "attributes_short": impact.get("attributes_short"), "resistances": impact.get("resistances"),
         "changes": {
             label: round(after[key] - base[key], 2)
             for key, label in _CHANGES.items() if key in after and key in base and abs(after[key] - base[key]) >= 0.01
         },
         **{k: entry[k] for k in ("points", "path", "path_dps_pct", "path_ehp_pct") if entry.get(k) is not None},
     }
+    if row["attributes_short"]:
+        row["verdict"] += ", but it breaks an attribute requirement"
     return {k: v for k, v in row.items() if v not in (None, {}, [])}
 
 

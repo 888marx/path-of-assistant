@@ -566,6 +566,23 @@ def character_impact_from_pob(
     return _character_impact(pob_calc, chosen, matched_slot) if chosen else None
 
 
+def _attributes_short(base: dict[str, Any], after: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """Attributes the swap leaves below what the worn gear and gems need. PoB2's DPS does not show it."""
+    out = {}
+    for key in ("Str", "Dex", "Int"):
+        lacks = (after.get(f"Req{key}") or 0) - (after.get(key) or 0)
+        if lacks > 0 and lacks > (base.get(f"Req{key}") or 0) - (base.get(key) or 0):
+            out[key] = {"has": round(after.get(key) or 0), "needed": round(after[f"Req{key}"])}
+    return out
+
+
+def _attribute_warnings(character: dict[str, Any] | None) -> list[str]:
+    return [
+        f"Not enough {key}: {short['has']}, but your gear and gems need {short['needed']}"
+        for key, short in ((character or {}).get("attributes_short") or {}).items()
+    ]
+
+
 def _character_impact(pob_calc: dict[str, Any], chosen: dict[str, Any], matched_slot: str | None) -> dict[str, Any]:
     """Before/after character stats of one entry of PoB2's ``slots``."""
     base = pob_calc.get("base") or {}
@@ -628,6 +645,8 @@ def _character_impact(pob_calc: dict[str, Any], chosen: dict[str, Any], matched_
     if have_totals:
         impact["resistance_totals"] = totals
         impact["ele_res_delta"] = int(round(ele_delta))
+    if short := _attributes_short(base, after):
+        impact["attributes_short"] = short
     if "life_before" in impact:
         impact["life_delta"] = int(round(impact["life_after"] - impact["life_before"]))
     return impact
@@ -762,6 +781,8 @@ def _compare_jewel(
     )
     if row.get("already_socketed"):
         result["summary"] = f"{name} is already in a {_JEWEL_LABEL} of this build, so its effect is in the current numbers."
+    if short := _attribute_warnings(character):
+        result["warnings"] = short
     if character["dps_after"] == 0 and (character["dps_before"] or 0) > 0:
         result["warnings"] = ["Your main skill cannot use this item (PoB2: 0 DPS)."]
     if row["replaces"]:
@@ -946,6 +967,8 @@ def compare_item_against_build(
                 + ", so no character DPS is shown."
             ),
         )
+
+    warnings[:0] = _attribute_warnings(character)
 
     # 7. Verdict heuristic (transparent, deterministic)
     verdict = "sidegrade"

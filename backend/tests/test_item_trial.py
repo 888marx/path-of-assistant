@@ -90,3 +90,18 @@ def test_the_chat_must_decide_instead_of_refusing():
     assert "try-item --id" in prompt and "Always end in a decision" in prompt
     assert "name the differing stats without a verdict" not in prompt and "NEVER recommend a support for damage from its text" not in prompt
     assert agent._describe_agy_tool("run_command", {"command": "poe2_tool.py try-item --id x"}) == "Equipping the item in your PoB2 build..."
+
+
+def test_an_item_that_breaks_a_requirement_says_so():
+    engine = Engine()
+    engine.after |= {"Dex": 80, "ReqDex": 92, "Int": 40, "ReqInt": 56}
+    result = engine.compare_item(XML, "x")
+    result["base"] |= {"Dex": 93, "ReqDex": 92, "Int": 40, "ReqInt": 56}
+    engine.compare_item = lambda _xml, _text: result
+    row = item_trial.try_item(XML, engine, "Lapis Amulet", ["+134 to maximum Life"])["results"][0]
+    # Int was short before the swap too: not this item's doing
+    assert row["attributes_short"] == {"Dex": {"has": 80, "needed": 92}} and row["changes"]["dexterity"] == -13
+    assert row["verdict"] == "better, but it breaks an attribute requirement"
+    from app.item_compare import _attribute_warnings
+
+    assert _attribute_warnings(row) == ["Not enough Dex: 80, but your gear and gems need 92"]

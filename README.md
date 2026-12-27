@@ -61,7 +61,7 @@
 
 1. **Download and double-click [`PathOfAssistant-Setup.exe`](https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe).**
    *(Unsigned open-source app — if Windows SmartScreen shows **"Windows protected your PC"**, click **More info → Run anyway**.)*
-2. **Sign in with your free Google account** when your browser opens (Setup installs Python and the free Antigravity CLI automatically if missing).
+2. **Choose the AI** when Setup asks: press Enter for the free Antigravity (Setup installs it) and **sign in with your free Google account** in the browser, or pick your own Codex, OpenCode or Claude Code. Setup also installs Python if it is missing.
 3. **Done.** Launches automatically, adds a Desktop shortcut, and updates inside the app (**Settings → Update**).
 
 ### macOS

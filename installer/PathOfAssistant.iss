@@ -57,7 +57,7 @@ Name: "{autoprograms}\Path of Assistant\Uninstall Path of Assistant"; Filename: 
 Name: "{autodesktop}\Path of Assistant"; Filename: "wscript.exe"; Parameters: """{app}\launch_app.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\poe2-oracle.ico"; Comment: "Path of Assistant - Path of Exile 2 Build & Mechanics Companion"; Tasks: desktopicon
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\setup.ps1"" -SkipShortcuts"; Description: "Finish setup (Python, Antigravity sign-in, and launch)"; Flags: skipifsilent nowait
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\setup.ps1"" -SkipShortcuts"; Description: "Finish setup (Python, AI choice and sign-in, and launch)"; Flags: skipifsilent nowait
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\stop_app.ps1"""; Flags: runhidden; RunOnceId: "StopPoAServer"

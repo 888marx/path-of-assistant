@@ -1,7 +1,7 @@
 # PoE 2 Oracle — Setup Guide
 
 > **Windows users (easiest way — no terminal, Git, or Node.js):**
-> Download **[`PathOfAssistant-Setup.exe`](https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe)**, double-click it (if Windows shows *"Windows protected your PC"*, click **More info → Run anyway**), sign in with your free Google account when your browser opens, and launch from the Desktop icon. It installs to `%LOCALAPPDATA%\PathOfAssistant` without admin rights.
+> Download **[`PathOfAssistant-Setup.exe`](https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe)**, double-click it (if Windows shows *"Windows protected your PC"*, click **More info → Run anyway**), press Enter when Setup asks which AI to use (or pick your own Codex, OpenCode or Claude Code), sign in with your free Google account when your browser opens, and launch from the Desktop icon. It installs to `%LOCALAPPDATA%\PathOfAssistant` without admin rights.
 >
 > **Linux users (easiest way — no Git or Node.js):**
 > Run `curl -fsSL https://github.com/ariftahab/path-of-assistant/releases/latest/download/install-linux.sh | bash` (or extract **[`PathOfAssistant-linux.tar.gz`](https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-linux.tar.gz)** and run `./installer/setup.sh`). It installs to `~/.local/share/PathOfAssistant` without sudo and adds an Applications menu shortcut. For PoB2 Item Ratings / Upgrades / character DPS on Linux, install `libluajit-5.1-2` (Debian/Ubuntu) or `luajit` (Arch/Fedora).

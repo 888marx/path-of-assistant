@@ -82,3 +82,64 @@ def test_python_install_returns_only_the_python_info(tmp_path):
 @pytest.mark.parametrize("function", ["Install-AgyCli", "Install-Python312"])
 def test_failed_install_returns_null(tmp_path, function):
     assert run_install(tmp_path, function, found=False)["type"] == "null"
+
+
+# The questions of a first setup, with typed answers and only the listed CLIs on the PC
+CHOICE_HARNESS = r"""
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:POA_SETUP, [ref]$null, [ref]$null)
+$ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) |
+    Where-Object { $_.Name -in "Select-AiProvider", "Get-ConfiguredProvider", "Write-DefaultEnvFile" } |
+    ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
+function Write-Info { param($m) Write-Host $m }
+function Write-Ok { param($m) Write-Host $m }
+function Write-WarnLine { param($m) Write-Host $m }
+function Update-SessionPath {}
+function Get-Command { param($Name) if ($Name -in ($env:POA_CLIS -split ",")) { return $Name } }
+$script:answers = [System.Collections.Queue]@($env:POA_ANSWERS -split ",")
+function Read-Host { if ($script:answers.Count -eq 0) { Write-Host "ASKED TOO OFTEN"; exit 9 }; return $script:answers.Dequeue() }
+$EnvExampleFile = $env:POA_EXAMPLE
+$EnvFile = $env:POA_ENV
+Write-Host "BEFORE=[$(Get-ConfiguredProvider)]"
+Write-DefaultEnvFile -Provider (Select-AiProvider)
+Write-Host "AFTER=[$(Get-ConfiguredProvider)]"
+"""
+
+
+@pytest.mark.parametrize(
+    ("answers", "clis", "chosen", "said"),
+    [
+        ("", "", "agy", "recommended"),
+        ("1", "codex", "agy", ""),
+        ("2", "codex", "codex", "codex login"),
+        ("3", "opencode", "opencode", "opencode auth login"),
+        ("4,y", "claude", "claude", "may"),
+        ("4,,", "claude", "agy", "suspend accounts"),  # Enter does not accept the warning
+        ("2,", "", "agy", "Codex is not installed"),
+        ("9,2", "codex", "codex", "Please type 1, 2, 3 or 4"),
+    ],
+)
+def test_first_setup_asks_for_the_ai(tmp_path, answers, clis, chosen, said):
+    script = tmp_path / "choice.ps1"
+    script.write_text(CHOICE_HARNESS)
+    env_file = tmp_path / ".env"
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        env={
+            **os.environ,
+            "POA_SETUP": str(SETUP_PS1),
+            "POA_ANSWERS": answers,
+            "POA_CLIS": clis,
+            "POA_EXAMPLE": str(SETUP_PS1.parents[1] / "backend" / ".env.example"),
+            "POA_ENV": str(env_file),
+        },
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=60,
+    )
+    assert "BEFORE=[]" in proc.stdout, proc.stderr
+    assert f"AFTER=[{chosen}]" in proc.stdout, proc.stdout
+    assert said in proc.stdout
+    text = env_file.read_text(encoding="utf-8")
+    assert f"CLI_PROVIDER={chosen}\n" in text.replace("\r\n", "\n")
+    assert "AGY_AUTO_MODEL=gemini-4-hydrogen-medium" in text

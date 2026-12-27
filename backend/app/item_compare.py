@@ -789,7 +789,8 @@ def compare_item_against_build(
     """Parse a PoE 2 Ctrl+C item and compare it deterministically against the equipped slot in loaded_build.
 
     ``pob_calc`` is the optional result of equipping the item in the user's own PoB2
-    (see ``app.pob_engine``); when present the verdict follows PoB2's character DPS.
+    (see ``app.pob_engine``); when present the verdict follows PoB2's character DPS, unless its EHP
+    moves the other way by at least as much.
     """
     if not looks_like_item_copy(raw_text):
         raise ValueError(NOT_AN_ITEM_MESSAGE)
@@ -957,6 +958,9 @@ def compare_item_against_build(
         summary_parts.append(f"{sign}{char_pct}% Character DPS (PoB2)")
         if character.get("dps_after") == 0 and (character.get("dps_before") or 0) > 0:
             warnings.insert(0, "Your main skill cannot use this item (PoB2: 0 DPS).")
+    ehp_pct = _gain_pct(character.get("ehp_before"), character.get("ehp_after")) if character else None
+    if ehp_pct:
+        summary_parts.append(f"{'+' if ehp_pct > 0 else ''}{ehp_pct}% EHP (PoB2)")
     if "dps" in deltas:
         pct = deltas["dps"]["pct"]
         summary_parts.append(f"{'+' if pct > 0 else ''}{pct}% Weapon DPS")
@@ -985,6 +989,9 @@ def compare_item_against_build(
 
     if char_pct is not None and abs(char_pct) >= _CHARACTER_DPS_THRESHOLD_PCT:
         verdict = "upgrade" if char_pct > 0 else "downgrade"
+        # Damage bought with at least as much survivability (or the other way round) is a trade-off
+        if character.get("dps_after") != 0 and char_pct * (ehp_pct or 0) < 0 and abs(ehp_pct) >= abs(char_pct):
+            verdict = "sidegrade"
     elif "dps" in deltas and char_pct is None:
         pct = deltas["dps"]["pct"]
         if pct >= 3.0:

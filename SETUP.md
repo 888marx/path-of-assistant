@@ -202,13 +202,13 @@ The assistant can build `pathofexile.com/trade2` search links without any settin
 - **While it is off:** nothing is sent; the tool returns `error: price_check_disabled` and the assistant passes on the explanation and a trade search link instead of a price.
 - **While it is on:** every result carries a `disclosure` with the notice above. The tool uses at most half of each of GGG's rate-limit rules and at most 4 new checks per minute, and answers "try again in N seconds/minutes" instead of going further.
 
-### Refresh PoE 2 Passive Skill Tree (Optional — `tree.json` is already bundled)
-To update `backend/data/tree.json` for a newer PoE 2 patch:
+### Game data after a PoE 2 patch (nothing to do)
+The passive tree and the weapon bases are read from your installed Path of Building 2, so updating PoB2 is enough. Without PoB2 the app uses the copies in `backend/data/`, which come with every release. To refresh those copies yourself:
 ```bash
 # Windows
-.\.venv\Scripts\python.exe scripts\update_tree.py 1_0
+.\.venv\Scripts\python.exe -m scripts.update_pob2_data
 # macOS / Linux
-./.venv/bin/python scripts/update_tree.py 1_0
+./.venv/bin/python -m scripts.update_pob2_data
 ```
 
 ### Verify Backend Tests

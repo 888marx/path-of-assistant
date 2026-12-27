@@ -13,6 +13,7 @@ import shutil
 import subprocess
 
 from app.agent import CLI_STREAM_READ_LIMIT, _cli_subprocess_kwargs, _kill_cli
+from app.cli_models import forget_account_models
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -91,7 +92,9 @@ async def finish_sign_in(code: str) -> bool:
         except asyncio.TimeoutError:
             logger.warning("agy did not finish the sign-in within %s s", CODE_TIMEOUT_S)
         ok = proc.returncode == 0
-        if not ok:
+        if ok:
+            forget_account_models()
+        else:
             logger.warning("agy sign-in failed with exit code %s", proc.returncode)
         cancel_sign_in()
         return ok

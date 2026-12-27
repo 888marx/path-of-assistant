@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from app.app_settings import ui_language
+from app.cli_models import find_substitute, usable_model
 from app.config import get_settings
 from app.item_compare import apply_english_metrics, character_unavailable, infer_candidate_slots
 from app.item_parser import (
@@ -246,6 +247,7 @@ def _plan_cli_attempts(
             model, route_reason = settings.selected_models[provider], "Manual"
         else:
             model, route_reason = select_model(user_message, mode, sources_mode=sources_mode, provider=provider)
+        model = usable_model(provider, model)
         attempts.append(
             {
                 "provider": provider,
@@ -1572,6 +1574,7 @@ def _kill_cli(proc: asyncio.subprocess.Process) -> None:
 _AGY_SIGNED_OUT_RE = re.compile(
     r"^(Authentication required\. Please visit the URL to log in|Error: (authentication required\. Run|not signed in; run) )"
 )
+_UNKNOWN_MODEL_RE = re.compile(r"invalid model selection|not recognized as a known model", re.IGNORECASE)
 SIGN_IN_MESSAGE = "Sign in with Google to use the AI chat. You can do it in the chat of the main window."
 
 
@@ -2962,7 +2965,21 @@ async def _stream_cli_attempt(
             state["error"] = ev.get("message") or "Assistant CLI error."
             state["streamed"] = bool(state.get("streamed") or ev.get("streamed_any_delta"))
             state["sign_in"] = bool(ev.get("sign_in"))
-            return
+            break
+    else:
+        return
+
+    # Free accounts have fewer models: go on with one this account has
+    if provider == "agy" and not state["streamed"] and _UNKNOWN_MODEL_RE.search(state["error"]):
+        substitute = await asyncio.to_thread(find_substitute, model)
+        if substitute:
+            state.clear()
+            yield {"type": "meta", "model": substitute, "route_reason": "Auto"}
+            async for ev in _stream_cli_attempt(
+                provider, bin_path, substitute, prompt, timeout_seconds,
+                conversation_id, image_paths, collected_tokens, state,
+            ):
+                yield ev
 
 
 async def _run_cli_turn(

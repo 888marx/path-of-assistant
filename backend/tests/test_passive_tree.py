@@ -297,6 +297,33 @@ def test_update_script_keeps_what_pob2_leaves_out():
     assert set(nodes["2"]["options"]) == {"Duelist", "Mercenary"}
 
 
+def test_update_script_joins_a_stat_that_moved_to_another_node():
+    from scripts.update_tree import merge_previous, normalize_tree
+
+    raw = {"nodes": {
+        "1": {"skill": 1, "name": "New Notable", "stats": ["15% reduced Trap Detonation Time", "40% more"]},
+        "9": {"skill": 9, "name": "Pact", "stats": ["10% increased Damage", "Traps grant bonuses:", "First Trap: 11%"]},
+    }}
+    previous = {"nodes": {"1": {"name": "Pact", "stats": ["Traps grant bonuses:\nFirst Trap: 11%"]}}}
+    nodes = merge_previous(normalize_tree(raw, "1_0"), previous)["nodes"]
+
+    assert nodes["9"]["stats"] == ["10% increased Damage", "Traps grant bonuses:\nFirst Trap: 11%"]
+
+
+def test_prosperos_pact_cluster_of_patch_1_0_1_is_on_the_tree():
+    import asyncio
+    from app.main import passive_tree_layout_endpoint
+
+    cluster = {"9609", "22031", "55540", "36499", "21486", "39192"}
+    layout = asyncio.run(passive_tree_layout_endpoint("Shadow"))
+    names = {n["id"]: n["n"] for n in layout["nodes"]}
+    assert cluster <= names.keys()
+    assert names["9609"] == "Prospero's Pact"
+    assert names["27417"] == "Explosives Expert"
+    plan = get_passive_tree().plan_path("Shadow", ["Prospero's Pact"])
+    assert not plan.get("not_found") and plan["path"][-1]["id"] == "9609"
+
+
 def test_stats_of_several_lines_use_the_games_translation():
     from app.item_text_table import load_passive_table
 

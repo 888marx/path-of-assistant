@@ -245,7 +245,7 @@ path-of-assistant/
 │   │   ├── main.py               # FastAPI API + static frontend host
 │   │   ├── app_settings.py       # Persistent Settings dialog (CLIs, models, price check, window mode)
 │   │   ├── updater.py            # In-app updater (git pull --ff-only or release archive with rollback)
-│   │   ├── passive_tree.py       # PoE 2 v1.0 Passive Tree BFS & stat engine (5,443 nodes)
+│   │   ├── passive_tree.py       # PoE 2 v1.0 Passive Tree BFS & stat engine (5,459 nodes)
 │   │   ├── item_parser.py        # Deterministic Ctrl+C PoE 2 item DPS, rune & resistance parser
 │   │   ├── item_compare.py       # Overlay & workspace item comparison against equipped PoB2 gear
 │   │   ├── rune_advice.py        # PoB2-measured runes, no socketing needed
@@ -263,7 +263,7 @@ path-of-assistant/
 │   │   ├── mobalytics_parser.py  # Visual Mobalytics build extractor
 │   │   ├── sessions.py           # SQLite Build Environments & persistent chat memory
 │   │   └── tools/                # poe2wiki.net MediaWiki/Cargo, trade2 links & opt-in price check
-│   ├── data/tree.json            # PoE 2 v1.0 Passive Skill Tree (5,443 nodes)
+│   ├── data/tree.json            # PoE 2 v1.0 Passive Skill Tree (5,459 nodes)
 │   ├── mcp_server.py             # Standalone MCP stdio server (18 PoE 2 tools)
 │   ├── scripts/                  # poe2_tool.py CLI & data refresh scripts
 │   └── tests/                    # Pytest test suite (640+ tests)

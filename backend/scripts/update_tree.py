@@ -195,6 +195,17 @@ def _regroup(new: list[str], old: list[str]) -> list[str]:
     return out
 
 
+def _join_known(lines: list[str], known: dict[tuple[str, ...], str]) -> list[str]:
+    """Join the lines that are one stat text elsewhere in the previous file."""
+    out: list[str] = []
+    pos = 0
+    while pos < len(lines):
+        end = next((e for e in range(len(lines), pos + 1, -1) if tuple(lines[pos:e]) in known), None)
+        out.append(known[tuple(lines[pos:end])] if end else lines[pos])
+        pos = end or pos + 1
+    return out
+
+
 def _text_lines(stat: str) -> list[str]:
     return [line for line in stat.split("\n") if line.strip()]
 
@@ -206,8 +217,17 @@ def merge_previous(tree: dict[str, Any], previous: dict[str, Any]) -> dict[str, 
     default: other tools still write those ids, and ``canonical_id`` maps them to the node.
     """
     old_nodes = previous.get("nodes") or {}
+    # By their lines: a patch can move a passive to a node with another id
+    known = {
+        tuple(_text_lines(stat)): stat
+        for old in old_nodes.values()
+        for stat in old.get("stats") or []
+        if len(_text_lines(stat)) > 1
+    }
     for nid, node in tree["nodes"].items():
         old = old_nodes.get(nid)
+        if not old or old.get("name") != node["name"]:
+            node["stats"] = _join_known(node["stats"], known)
         if not old:
             continue
         node["stats"] = _regroup(node["stats"], old.get("stats") or [])

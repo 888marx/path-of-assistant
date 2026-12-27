@@ -42,6 +42,7 @@ Run from the `backend/` directory using the project's virtual environment Python
   ```bash
   python scripts/poe2_tool.py wiki-search "Lightning Arrow"
   python scripts/poe2_tool.py wiki-page "Lightning Arrow"
+  python scripts/poe2_tool.py wiki-page "Combat Frenzy" "Electrocute"  # several at once, without level tables
   ```
 - **Structured Items (Cargo DB):**
   ```bash

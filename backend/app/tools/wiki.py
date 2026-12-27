@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import re
 from html.parser import HTMLParser
@@ -220,6 +221,37 @@ async def get_poe2_wiki_page(title: str) -> dict[str, Any]:
     }
     await cache.set(cache_key, payload)
     return {**payload, "cached": False}
+
+
+MAX_PAGES = 6
+# A mechanic is explained at the top of its page; long lists of skills and items follow
+MAX_CHARS_PER_PAGE = 5000
+# Long and of no use for how something works: level tables, the generated support list, where it drops
+_TABLE_SECTIONS_RE = re.compile(
+    r"^## (?:Gem level progression|Level progression|Recommended support gems|Item acquisition)\b.*?(?=^## |\Z)", re.M | re.S
+)
+
+
+async def get_poe2_wiki_pages(titles: list[str]) -> dict[str, Any]:
+    """Several articles at once, cut down to the text that says how each thing works."""
+    wanted = list(dict.fromkeys(t.strip() for t in titles if t.strip()))
+
+    async def read(title: str) -> dict[str, Any]:
+        try:
+            page = await get_poe2_wiki_page(title)
+        except (httpx.HTTPError, ValueError) as exc:
+            page = {"error": f"poe2wiki.net could not be read: {type(exc).__name__}"}
+        if "error" in page:
+            return {"title": title, "error": page["error"]}
+        text = _TABLE_SECTIONS_RE.sub("", page["content"]).strip()
+        if len(text) > MAX_CHARS_PER_PAGE:
+            text = text[:MAX_CHARS_PER_PAGE] + "\n\n[...cut: ask for this page alone to read on]"
+        return {"title": page["title"], "url": page["url"], "content": text}
+
+    result: dict[str, Any] = {"pages": list(await asyncio.gather(*(read(t) for t in wanted[:MAX_PAGES])))}
+    if wanted[MAX_PAGES:]:
+        result["not_read"] = wanted[MAX_PAGES:]
+    return result
 
 
 def _escape_cargo(val: str) -> str:

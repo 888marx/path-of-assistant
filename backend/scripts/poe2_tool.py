@@ -2,7 +2,7 @@
 
 Usage (from backend/):
   python scripts/poe2_tool.py wiki-search "<query>"
-  python scripts/poe2_tool.py wiki-page "<exact title>"
+  python scripts/poe2_tool.py wiki-page "<exact title>" ["<another title>" ...]
   python scripts/poe2_tool.py items [--name ...] [--item-class ...] [--rarity ...] [--stat ...]
   python scripts/poe2_tool.py skills [--name ...] [--weapon ...] [--stat ...]
   python scripts/poe2_tool.py gems [--name ...] [--for-skill "<skill>"] [--query "<words>"] [--type all|skill|support]
@@ -79,6 +79,7 @@ from app.tools.trade import EQUIPMENT_FILTERS, STAT_TYPE_ALIASES, STAT_TYPES, bu
 from app.tools.trade_price import price_check
 from app.tools.wiki import (
     get_poe2_wiki_page,
+    get_poe2_wiki_pages,
     query_poe2_items,
     query_poe2_skills,
     search_poe2_wiki,
@@ -112,7 +113,7 @@ def main() -> None:
     p_ws.add_argument("--limit", type=int, default=5)
 
     p_wp = sub.add_parser("wiki-page")
-    p_wp.add_argument("title")
+    p_wp.add_argument("title", nargs="+", help="Exact page titles; several are read at once, without their level tables")
 
     p_it = sub.add_parser("items")
     p_it.add_argument("--name", default=None)
@@ -266,7 +267,7 @@ def main() -> None:
     if args.cmd == "wiki-search":
         out = asyncio.run(search_poe2_wiki(args.query, limit=args.limit))
     elif args.cmd == "wiki-page":
-        out = asyncio.run(get_poe2_wiki_page(args.title))
+        out = asyncio.run(get_poe2_wiki_page(args.title[0]) if len(args.title) == 1 else get_poe2_wiki_pages(args.title))
     elif args.cmd == "items":
         out = asyncio.run(
             query_poe2_items(

@@ -548,6 +548,22 @@ def barrage_matters(dps: float | None, without: float | None) -> bool:
     return bool(dps and without and without < dps * (1 - BARRAGE_MIN_SHARE))
 
 
+def _attribute_warnings(base: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """One line per attribute that gear or gems lack after the swap: PoB2 still counts what needs it.
+
+    A shortage the build already has is only named when the swap makes it bigger.
+    """
+    def short(stats: dict[str, Any], key: str) -> float:
+        return float(stats.get(f"Req{key}") or 0) - float(stats.get(key) or 0)
+
+    return [
+        f"Not enough {label} for your gear and gems after this swap: "
+        f"{after.get(key) or 0:.0f} of {after[f'Req{key}']:.0f} (PoB2)."
+        for key, label in (("Str", "Strength"), ("Dex", "Dexterity"), ("Int", "Intelligence"))
+        if short(after, key) > max(0.0, short(base, key))
+    ]
+
+
 def character_impact_from_pob(
     pob_calc: dict[str, Any] | None, matched_slot: str | None
 ) -> dict[str, Any] | None:
@@ -591,6 +607,7 @@ def _character_impact(pob_calc: dict[str, Any], chosen: dict[str, Any], matched_
         "dps_pct": None,
         # Mod lines PoB2 could not read: they are left out of the numbers above
         "unsupported": [str(x) for x in (pob_calc.get("unsupported") or []) if x and not _REQUIREMENT_LINE_RE.match(str(x))],
+        "attribute_warnings": _attribute_warnings(base, after),
     }
     if dps_before and dps_after is not None and dps_before > 0:
         impact["dps_pct"] = round((dps_after - dps_before) / dps_before * 100.0, 1)
@@ -672,6 +689,8 @@ def _jewel_socket_row(
         **({"already_socketed": True} if entry.get("worn") else {}),
         **{f"{kind}_pct": _gain_pct(base.get(key), stats.get(key)) for kind, key in keys.items()},
     }
+    if warnings := _attribute_warnings(base, stats):
+        row["warnings"] = warnings
     if entry.get("path_stats"):
         # What the passives on the way give by themselves: that part is not the jewel's
         for kind, key in keys.items():
@@ -687,7 +706,10 @@ def _jewel_socket_row(
 
 
 def _jewel_verdict(row: dict[str, Any]) -> str:
-    """Damage decides, EHP when the damage hardly changes. A new socket must also beat the best other passive."""
+    """Damage decides, EHP when the damage hardly changes. A new socket must also beat the best other passive.
+
+    Never an upgrade when gear or gems would lack an attribute (``warnings``).
+    """
     kind = "dps" if abs(row["dps_pct"] or 0) >= _CHARACTER_DPS_THRESHOLD_PCT else "ehp"
     pct = row[f"{kind}_pct"] or 0
     if abs(pct) < _CHARACTER_DPS_THRESHOLD_PCT:
@@ -695,7 +717,7 @@ def _jewel_verdict(row: dict[str, Any]) -> str:
     if pct < 0:
         return "downgrade"
     other = ((row.get("elsewhere") or {}).get(kind) or {}).get("pct") or 0
-    return "upgrade" if pct > other else "sidegrade"
+    return "upgrade" if pct > other and not row.get("warnings") else "sidegrade"
 
 
 def _compare_jewel(
@@ -762,8 +784,9 @@ def _compare_jewel(
     )
     if row.get("already_socketed"):
         result["summary"] = f"{name} is already in a {_JEWEL_LABEL} of this build, so its effect is in the current numbers."
+    result["warnings"] = list(character["attribute_warnings"])
     if character["dps_after"] == 0 and (character["dps_before"] or 0) > 0:
-        result["warnings"] = ["Your main skill cannot use this item (PoB2: 0 DPS)."]
+        result["warnings"].insert(0, "Your main skill cannot use this item (PoB2: 0 DPS).")
     if row["replaces"]:
         variant = ((loaded_build or {}).get("variants") or [{}])[0] or {}
         jewels = (variant.get("passives") or {}).get("jewels") or []
@@ -935,6 +958,7 @@ def compare_item_against_build(
     character_missing: dict[str, Any] | None = None
     if character:
         deltas["character"] = character
+        warnings = character["attribute_warnings"] + warnings
     elif pob_calc and pob_calc.get("ok"):
         offered = [str(s.get("slot")) for s in (pob_calc.get("slots") or []) if s.get("slot")]
         wanted = SLOT_LABELS.get(matched_slot or "", matched_slot or "this")
@@ -1013,6 +1037,9 @@ def compare_item_against_build(
             verdict = "upgrade"
         elif score <= -1 or (warnings and score <= 0):
             verdict = "downgrade"
+    # PoB2's numbers still count the gear and gems that this swap leaves short of an attribute
+    if verdict == "upgrade" and character and character["attribute_warnings"]:
+        verdict = "sidegrade"
 
     if life_delta:
         summary_parts.append(f"{'+' if life_delta > 0 else ''}{life_delta} Life")

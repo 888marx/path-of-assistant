@@ -163,7 +163,7 @@ local STAT_KEYS = {
 	"Life", "EnergyShield", "Ward", "Mana", "Spirit", "Armour", "Evasion",
 	"FireResist", "ColdResist", "LightningResist", "ChaosResist",
 	"FireResistTotal", "ColdResistTotal", "LightningResistTotal", "ChaosResistTotal",
-	"TotalEHP",
+	"TotalEHP", "Str", "ReqStr", "Dex", "ReqDex", "Int", "ReqInt",
 }
 
 local function pickStats(output)

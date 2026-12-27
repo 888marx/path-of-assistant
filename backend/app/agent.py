@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from app import stash_reader
 from app.app_settings import ui_language
 from app.cli_models import find_substitute, usable_model
 from app.config import get_settings
@@ -44,6 +45,7 @@ from app.tools.trade import cached_league
 logger = logging.getLogger(__name__)
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+STASH_READ_TIMEOUT_S = 60  # the first time it also downloads the icons
 TMP_UPLOADS_DIR = BACKEND_DIR / "data" / "tmp_uploads"
 
 _IMAGE_EXT_BY_MIME = {
@@ -3087,6 +3089,15 @@ def _save_attached_images(
     return upload_dir, saved
 
 
+async def _screenshot_items(paths: list[str]) -> str:
+    """The stackable items the screenshots show, named by their icons (``stash_reader``); empty when there are none."""
+    try:
+        images = [Path(p).read_bytes() for p in paths]
+        return await asyncio.wait_for(asyncio.to_thread(stash_reader.describe, images), STASH_READ_TIMEOUT_S)
+    except (OSError, asyncio.TimeoutError):
+        return ""
+
+
 def _cleanup_temp_images(upload_dir: Path | None) -> None:
     if upload_dir is None:
         return
@@ -3696,6 +3707,13 @@ async def _answer_chat_turn(
                 "skill gems, or character stats):\n"
                 + "\n".join(f"- {p}" for p in saved_image_paths)
             )
+            yield {
+                "type": "status",
+                "tool": "screenshots",
+                "label": f"Inspecting {len(saved_image_paths)} screenshot(s) and PoE 2 build data...",
+            }
+            if items := await _screenshot_items(saved_image_paths):
+                precomputed_blocks.append(items)
 
     try:
         if loaded_build and loaded_build.get("url"):
@@ -3756,11 +3774,7 @@ async def _answer_chat_turn(
         yield {
             "type": "status",
             "tool": first["provider"],
-            "label": (
-                f"Inspecting {len(saved_image_paths)} screenshot(s) and PoE 2 build data..."
-                if saved_image_paths
-                else "Analyzing build data and live PoE 2 sources..."
-            ),
+            "label": "Analyzing build data and live PoE 2 sources...",
         }
 
         current_ctx_hash = _compute_context_hash(

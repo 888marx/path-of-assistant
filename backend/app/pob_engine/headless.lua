@@ -1149,7 +1149,7 @@ end
 -- One answer per gem: "skipped" out of time, false when PoB2 cannot calculate it, else { stats, effects (its text at that level), disabled, modelled } and with
 -- conditions PoB2's Config has off (buffStates) `active`, `active_one_charge` and, when part of them is not the buff's doing, `active_base`.
 -- The loaded build is put back afterwards.
-local BUFF_STAT_KEYS = { "CombinedDPS", "TotalEHP", "Life", "EnergyShield", "Mana", "Armour", "Evasion", "BlockChance", "LifeRegen",
+local BUFF_STAT_KEYS = { "CombinedDPS", "Speed", "TotalEHP", "Life", "EnergyShield", "Mana", "Armour", "Evasion", "BlockChance", "LifeRegen",
 	"MovementSpeedMod", "FireResist", "ColdResist", "LightningResist", "ChaosResist", "SpiritUnreserved",
 	"Str", "ReqStr", "Dex", "ReqDex", "Int", "ReqInt" }
 function poa_try_buffs(argText)

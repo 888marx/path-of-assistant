@@ -245,3 +245,32 @@ def test_real_pob2_switches_on_what_a_spirit_skill_brings():
         assert engine.skill_details(xml) == first
     finally:
         engine.shutdown()
+
+
+def _frenzy_row(with_barrage_off_gain, xml='<Gem enabled="true" skillId="BarragePlayer"/>', effects="Gain a Frenzy Charge when you Freeze, no more than once every 5 seconds"):
+    asked = []
+
+    class Pob:
+        def try_buffs(self, build_xml, _gems, _budget, without=None):
+            asked.append(build_xml)
+            return {"base": {"CombinedDPS": 1000}, "results": [{"active_one_charge": {"CombinedDPS": 1000 * (1 + with_barrage_off_gain)}}]}
+
+    base = {"CombinedDPS": 2000, "Speed": 2.0}
+    result = {"stats": base, "active": {"CombinedDPS": 3500}, "active_one_charge": {"CombinedDPS": 2500}}
+    row = {"effects": effects, "while_active": {"dps_percent": 75.0}, "with_one_charge": {"dps_percent": 25.0}, "now": {"dps_percent": 0}}
+    skill_trial._average_through_barrage(row, {"id": "Frenzy"}, 10, result, base, xml, Pob())
+    return row, asked
+
+
+def test_charges_that_only_feed_barrage_are_averaged_over_the_fight():
+    row, asked = _frenzy_row(0)
+    # One charge = one more repeat of one shot: 500 DPS / 2 shots = 250 damage every 5 seconds, on 1000 DPS
+    assert row["average_over_a_fight"]["dps_percent_at_most"] == 5.0
+    assert row["on_a_single_barrage_shot"] == {"one_charge_percent": 25.0, "all_charges_percent": 75.0}
+    assert "while_active" not in row and skill_trial._gain(row, "dps_percent") == 5.0
+    assert asked == ['<Gem enabled="false" skillId="BarragePlayer"/>']
+
+
+def test_charges_with_a_worth_of_their_own_keep_pob2s_numbers():
+    for row, _ in (_frenzy_row(0.04), _frenzy_row(0, xml="<x/>"), _frenzy_row(0, effects="Gain a Frenzy Charge on Kill")):
+        assert "average_over_a_fight" not in row and row["while_active"]["dps_percent"] == 75.0

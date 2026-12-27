@@ -25,7 +25,8 @@ _BUFF_STATS = (
 _BUFF_NOTE = (
     "Calculated by PoB2 in the build with the skill added; nothing was changed. `now` is the change with PoB2's Config as it is, "
     "`while_active` the change while what is in `with` holds (charges the skill gives, a planted banner, its stacks): PoB2 does not know how "
-    "much of the time that is, so say it is the value while active, never the average. `with_one_charge` is the same with a single charge, the careful "
+    "much of the time that is, so say it is the value while active, never the average. `average_over_a_fight` is worked out from the skill's own delay: where it is given it IS "
+    "the gain to tell, as a maximum, and `on_a_single_barrage_shot` is no DPS gain. `with_one_charge` is the same with a single charge, the careful "
     "number for a skill that gives a charge every few seconds or when another skill uses the charges up. `needs` must come from "
     "another source: without it the skill gives nothing. `not_calculated` skills have no calculation in PoB2: 0 there says nothing about their worth, "
     "judge them by their text. `no_change_in_pob` skills change nothing PoB2 counts for this build and main skill; their own hits "
@@ -198,6 +199,41 @@ def _buff_row(gem: dict[str, Any], level: int, result: dict[str, Any], base: dic
     return row
 
 
+_BARRAGE_GEM_RE = re.compile(r'<Gem\b[^>]*\bskillId="BarragePlayer"[^>]*>')
+_CHARGE_EVERY_RE = re.compile(r"Gain a Frenzy Charge\b.*?no more than once every ([\d.]+) second", re.I)
+
+
+def _average_through_barrage(
+    row: dict[str, Any], gem: dict[str, Any], level: int, result: dict[str, Any], base: dict[str, Any], build_xml: str, engine: Any
+) -> None:
+    """Replace PoB2's charge numbers by the average over a fight when the charges only feed Barrage.
+
+    PoB2 lets Barrage repeat every shot and never uses the charges up. In the game each charge is one more
+    repeat of ONE shot, and the next charge comes after the skill's own delay.
+    """
+    every = _CHARGE_EVERY_RE.search(row.get("effects") or "")
+    one, start = result.get("active_one_charge"), result.get("active_base") or base
+    shots = start.get("Speed") or 0
+    off_xml = _BARRAGE_GEM_RE.sub(lambda m: re.sub(r'\benabled="true"', 'enabled="false"', m[0]), build_xml)
+    if not every or not one or shots <= 0 or off_xml == build_xml:
+        return
+    tried = engine.try_buffs(off_xml, [{"id": gem["id"], "level": level}], BUFF_BUDGET_S)
+    off = (tried or {}).get("results") or [None]
+    off_one = off[0].get("active_one_charge") if isinstance(off[0], dict) else None
+    off_dps = _dps(tried["base"]) if tried else 0
+    if not off_one or off_dps <= 0 or _dps(off_one) > off_dps * 1.005:
+        return  # the charges do something without Barrage too: PoB2's numbers stand
+    per_charge = (_dps(one) - _dps(start)) / shots
+    row["average_over_a_fight"] = {
+        "dps_percent_at_most": round(per_charge / float(every[1]) / off_dps * 100, 1),
+        "why": f"The charges do nothing on their own here, only Barrage uses them: each is one more repeat of a single shot, and a charge comes "
+        f"every {every[1]} seconds at best, while the build fires about {shots * float(every[1]):.0f} shots in that time.",
+    }
+    row["on_a_single_barrage_shot"] = {
+        "one_charge_percent": row.pop("with_one_charge")["dps_percent"], "all_charges_percent": row.pop("while_active")["dps_percent"],
+    }
+
+
 def _short_effects(effects: list[str]) -> str:
     """The effect text without the cost lines, cut: enough to judge a skill that has no numbers."""
     text = " / ".join(e for e in effects if not e.startswith(("Reservation:", "Cast Time:", "Cost:", "Must be", "[")))
@@ -205,6 +241,8 @@ def _short_effects(effects: list[str]) -> str:
 
 
 def _gain(row: dict[str, Any], key: str) -> float:
+    if key == "dps_percent" and (average := row.get("average_over_a_fight")):
+        return average["dps_percent_at_most"]
     return max(row[state][key] for state in ("now", "while_active") if state in row)
 
 
@@ -245,6 +283,7 @@ def spirit_skills(build_xml: str, engine: Any, level: int | None = None) -> dict
             minions.append(gem["name"])
         else:
             row = _buff_row(gem, gem_level, result, base)
+            _average_through_barrage(row, gem, gem_level, result, base, build_xml, engine)
             text = _short_effects(result.get("effects") or gem.get("effects") or [])
             if _gain(row, "dps_percent") >= MIN_GAIN * 100:
                 damage.append(row)
@@ -367,6 +406,7 @@ def try_skill(
         result = tried["results"][0] if tried else None
         if result and not result.get("disabled"):
             row = _buff_row(gem, level, result, tried["base"])
+            _average_through_barrage(row, gem, level, result, tried["base"], build_xml, engine)
             out["as_a_buff"] = {k: v for k, v in row.items() if k not in ("skill", "level")}
             out["note"] = _BUFF_NOTE + _barrage_note({_skill_name(e) for e in own})
             return {k: v for k, v in out.items() if v is not None}

@@ -192,6 +192,7 @@ install_agy() {
 choose_provider() {
     local answer id name url sign_in
     local guide="https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md"
+    local guide_file="${ROOT_DIR}/LOCAL-AI-GUIDE.md"
     cli_state() { if command -v "$1" >/dev/null 2>&1; then echo "found on this computer"; else echo "not installed"; fi; }
     while true; do
         echo ""
@@ -201,6 +202,8 @@ choose_provider() {
         echo "    [3] OpenCode      your own OpenCode CLI ($(cli_state opencode))"
         echo "    [4] Claude Code   your own Claude Code CLI ($(cli_state claude))"
         echo "    [5] Local AI      runs on your own computer: no account, no limits (opens the guide)"
+        echo "        Guide:      ${guide}"
+        if [ -f "$guide_file" ]; then echo "        Guide file: ${guide_file}"; fi
         echo "  You can change this later in the app's Settings."
         printf '  Your choice (Enter = 1): '
         read -r answer || answer=""
@@ -210,8 +213,7 @@ choose_provider() {
             3) id="opencode"; name="OpenCode"; url="https://opencode.ai/docs/"; sign_in="opencode auth login" ;;
             4) id="claude"; name="Claude Code"; url="https://code.claude.com/docs/en/setup"; sign_in="claude" ;;
             5)
-                info_msg "Local AI guide: ${guide}"
-                info_msg "It uses Ollama and OpenCode. When both are ready, choose 3 here."
+                info_msg "The guide opens in your browser. It uses Ollama and OpenCode. When both are ready, choose 3 here."
                 info_msg "Or press Enter now and switch to it later in the app's Settings."
                 if command -v xdg-open >/dev/null 2>&1; then
                     nohup xdg-open "${guide}#option-b--want-to-run-100-locally-for-0-with-zero-limits" >/dev/null 2>&1 </dev/null &

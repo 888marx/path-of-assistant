@@ -99,6 +99,7 @@ function Get-Command { param($Name) if ($Name -in ($env:POA_CLIS -split ",")) { 
 $script:answers = [System.Collections.Queue]@($env:POA_ANSWERS -split ",")
 function Read-Host { if ($script:answers.Count -eq 0) { Write-Host "ASKED TOO OFTEN"; exit 9 }; return $script:answers.Dequeue() }
 $EnvExampleFile = $env:POA_EXAMPLE
+$RootDir = Split-Path (Split-Path $env:POA_SETUP)
 $EnvFile = $env:POA_ENV
 Write-Host "BEFORE=[$(Get-ConfiguredProvider)]"
 Write-DefaultEnvFile -Provider (Select-AiProvider)
@@ -118,7 +119,7 @@ Write-Host "AFTER=[$(Get-ConfiguredProvider)]"
         ("2,", "", "agy", "Codex is not installed"),
         ("9,2", "codex", "codex", "Please type a number from 1 to 5"),
         ("5,3", "opencode", "opencode", "OPENED https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md#"),
-        ("5,", "", "agy", "Local AI guide: https://"),
+        ("5,", "", "agy", "The guide opens in your browser"),
     ],
 )
 def test_first_setup_asks_for_the_ai(tmp_path, answers, clis, chosen, said):
@@ -143,6 +144,8 @@ def test_first_setup_asks_for_the_ai(tmp_path, answers, clis, chosen, said):
     assert "BEFORE=[]" in proc.stdout, proc.stderr
     assert f"AFTER=[{chosen}]" in proc.stdout, proc.stdout
     assert said in proc.stdout
+    assert "Guide:      https://github.com/" in proc.stdout
+    assert f"Guide file: {SETUP_PS1.parents[1] / 'LOCAL-AI-GUIDE.md'}" in proc.stdout
     text = env_file.read_text(encoding="utf-8")
     assert f"CLI_PROVIDER={chosen}\n" in text.replace("\r\n", "\n")
     assert "AGY_AUTO_MODEL=gemini-4-hydrogen-medium" in text

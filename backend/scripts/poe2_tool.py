@@ -77,6 +77,8 @@ from app.skill_trial import spirit_skills, try_skill
 from app.support_advice import MAX_TIER, support_advice
 from app.tools.trade import EQUIPMENT_FILTERS, STAT_TYPE_ALIASES, STAT_TYPES, build_trade_search_link
 from app.tools.trade_price import price_check
+from app.build_check import build_check
+from app.build_mechanics import explain_conditions
 from app.tools.wiki import (
     get_poe2_wiki_page,
     get_poe2_wiki_pages,
@@ -84,7 +86,7 @@ from app.tools.wiki import (
     query_poe2_skills,
     search_poe2_wiki,
 )
-from app.weighted_trade import build_trade_link
+from app.weighted_trade import build_trade_link, slot_mods
 
 
 def split_stat_type(raw: str) -> dict[str, str] | str:
@@ -202,6 +204,15 @@ def main() -> None:
     p_tn.add_argument("--class", dest="class_name", default=None, help="Character class for class-specific passives")
     p_tn.add_argument("--ascendancy", default=None, help="Character ascendancy for ascendancy-specific passives")
 
+    p_bc = sub.add_parser("build-check", help="Supports, runes, Spirit and next passives of a build, measured side by side")
+    p_bc.add_argument("--id", required=True, help="PoB2 build id (40 characters)")
+    p_bc.add_argument("--session", default=None, help="Session id of the chat: the app then marks the passives on its tree")
+    p_bc.add_argument("--api", default=None, help="Path of Assistant server address")
+    p_bc.add_argument("--points", type=int, default=5, choices=range(1, MAX_POINTS + 1), metavar=f"1-{MAX_POINTS}")
+
+    p_sm = sub.add_parser("slot-mods", help="The weakest worn items and the mods worth most in each slot")
+    p_sm.add_argument("--id", required=True, help="PoB2 build id (40 characters)")
+
     p_pr = sub.add_parser("passive-respec", help="Next passive points or a respec, measured with the installed PoB2")
     p_source = p_pr.add_mutually_exclusive_group(required=True)
     p_source.add_argument("--session", default=None, help="Session id of the chat: calculated by the running app")
@@ -314,7 +325,10 @@ def main() -> None:
         out = stored_build_xml(args.id)
         if isinstance(out, str):
             try:
-                out = spirit_skills(out, pob_engine, args.level)
+                build_xml, out = out, spirit_skills(out, pob_engine, args.level)
+                if out.get("ok"):
+                    rows = [*out["raise_damage"][:6], *out["raise_defences"][:4]]
+                    out["how_the_conditions_work"] = explain_conditions(build_xml, rows)
             finally:
                 pob_engine.shutdown()
     elif args.cmd == "try-item":
@@ -331,6 +345,16 @@ def main() -> None:
         if isinstance(out, str):
             try:
                 out = try_runes(out, pob_engine, args.tries) if args.tries else rune_advice(out, pob_engine, args.slot)
+            finally:
+                pob_engine.shutdown()
+    elif args.cmd == "build-check":
+        found = stored_build_xml(args.id)
+        out = build_check(args.id, args.session, args.api, args.points) if isinstance(found, str) else found
+    elif args.cmd == "slot-mods":
+        out = stored_build_xml(args.id)
+        if isinstance(out, str):
+            try:
+                out = slot_mods(out)
             finally:
                 pob_engine.shutdown()
     elif args.cmd == "pob-build":

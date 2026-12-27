@@ -45,3 +45,4 @@ backend/data/server.pid
 backend/data/trade_data_cache.json*
 backend/data/item_icons/
 backend/data/pob_gems.json
+backend/data/wiki_mechanics.json

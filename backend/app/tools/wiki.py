@@ -27,6 +27,7 @@ class _WikiHTMLToMarkdown(HTMLParser):
     """Lightweight HTML-to-Markdown converter that preserves MediaWiki tables, headings, and lists."""
 
     SKIP_TAGS = {"script", "style", "noscript", "sup"}
+    VOID_TAGS = {"br", "img", "hr", "input", "wbr", "link", "meta", "source", "col", "area"}
 
     def __init__(self) -> None:
         super().__init__()
@@ -42,10 +43,14 @@ class _WikiHTMLToMarkdown(HTMLParser):
         attr_dict = dict(attrs)
         cls = (attr_dict.get("class") or "").lower()
 
-        if tag in self.SKIP_TAGS or "mw-editsection" in cls or "navbox" in cls or "toc" == attr_dict.get("id"):
-            self._skip_depth += 1
-            return
         if self._skip_depth > 0:
+            # Everything inside the skipped element, up to its own end tag
+            self._skip_depth += tag not in self.VOID_TAGS
+            return
+        # "hoverbox__display": the pop-up over a word or an item name, repeated in full at every mention
+        hidden = any(name in cls for name in ("mw-editsection", "navbox", "hoverbox__display", "info-card__header"))
+        if tag in self.SKIP_TAGS or hidden or attr_dict.get("id") == "toc":
+            self._skip_depth = 1
             return
 
         if tag == "table":
@@ -67,8 +72,7 @@ class _WikiHTMLToMarkdown(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
         if self._skip_depth > 0:
-            if tag in self.SKIP_TAGS or tag in {"span", "div", "table"}:
-                self._skip_depth = max(0, self._skip_depth - 1)
+            self._skip_depth -= tag not in self.VOID_TAGS
             return
 
         if tag in {"th", "td"} and self._in_table and self._current_cell is not None:
@@ -171,6 +175,23 @@ async def search_poe2_wiki(query: str, limit: int = 5) -> dict[str, Any]:
     return {**payload, "cached": False}
 
 
+async def get_poe2_wiki_lead(title: str, client: httpx.AsyncClient) -> dict[str, str]:
+    """Only the text above the first heading of a page: a small, quick request. Empty without such a page."""
+    params = {
+        "action": "parse", "page": title, "prop": "text", "section": 0, "redirects": 1,
+        "disableeditsection": 1, "format": "json", "formatversion": 2,
+    }
+    resp = await client.get(WIKI_API_URL, params=params)
+    resp.raise_for_status()
+    parsed = resp.json().get("parse") or {}
+    if not parsed:
+        return {"url": "", "text": ""}
+    return {
+        "url": f"{WIKI_PAGE_BASE}{quote(parsed.get('title', title).replace(' ', '_'))}",
+        "text": " ".join(_html_to_markdown(parsed.get("text", "")).split()),
+    }
+
+
 async def get_poe2_wiki_page(title: str) -> dict[str, Any]:
     """Fetch a poe2wiki.net article via MediaWiki Parse API, preserving stat tables as Markdown."""
     clean_title = title.strip()
@@ -178,7 +199,7 @@ async def get_poe2_wiki_page(title: str) -> dict[str, Any]:
         return {"error": "Title cannot be empty."}
 
     settings = get_settings()
-    cache_key = cache.make_key("wiki_page_v2", clean_title.lower())
+    cache_key = cache.make_key("wiki_page_v3", clean_title.lower())
     cached = await cache.get(cache_key)
     if cached is not None:
         return {**cached, "cached": True}

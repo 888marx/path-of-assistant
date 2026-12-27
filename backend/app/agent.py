@@ -1567,6 +1567,14 @@ def _kill_cli(proc: asyncio.subprocess.Process) -> None:
         pass
 
 
+# What `agy` prints when no Google account is signed in. Whole phrases: an MCP server of the user
+# that wants its own login also says "authentication required"
+_AGY_SIGNED_OUT_RE = re.compile(
+    r"^(Authentication required\. Please visit the URL to log in|Error: (authentication required\. Run|not signed in; run) )"
+)
+SIGN_IN_MESSAGE = "Sign in with Google to use the AI chat. You can do it in the chat of the main window."
+
+
 async def _run_agy_turn(
     agy_path: str,
     model: str,
@@ -1592,6 +1600,7 @@ async def _run_agy_turn(
         cmd.extend(["--conversation", conversation_id])
 
     proc: asyncio.subprocess.Process | None = None
+    stderr_task: asyncio.Task[tuple[str, bool]] | None = None
     captured_conv_id = conversation_id or ""
     streamed_any_delta = False
 
@@ -1609,6 +1618,20 @@ async def _run_agy_turn(
 
         assert proc.stdin is not None
         assert proc.stdout is not None
+        assert proc.stderr is not None
+
+        async def read_stderr(proc: asyncio.subprocess.Process) -> tuple[str, bool]:
+            """Collect the error output. Signed out, agy asks for a code there and waits a minute: end it at once."""
+            lines: list[str] = []
+            while raw := await proc.stderr.readline():
+                line = raw.decode("utf-8", errors="replace")
+                lines.append(line)
+                if _AGY_SIGNED_OUT_RE.search(line):
+                    _kill_cli(proc)
+                    return "", True
+            return "".join(lines).strip(), False
+
+        stderr_task = asyncio.create_task(read_stderr(proc))
 
         ndjson_msg = (
             json.dumps(
@@ -1681,11 +1704,10 @@ async def _run_agy_turn(
 
         await proc.wait()
         if proc.returncode and proc.returncode != 0 and not streamed_any_delta:
-            stderr_text = (
-                (await proc.stderr.read()).decode("utf-8", errors="replace").strip()
-                if proc.stderr
-                else ""
-            )
+            stderr_text, signed_out = await stderr_task
+            if signed_out:
+                yield {"type": "_turn_error", "message": SIGN_IN_MESSAGE, "sign_in": True}
+                return
             yield {
                 "type": "_turn_error",
                 "message": f"Assistant CLI exited with code {proc.returncode}: {stderr_text[:400]}",
@@ -1713,6 +1735,8 @@ async def _run_agy_turn(
         # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
         if proc and proc.returncode is None:
             _kill_cli(proc)
+        if stderr_task:
+            stderr_task.cancel()
 
 
 async def _run_qwen_turn(
@@ -2937,6 +2961,7 @@ async def _stream_cli_attempt(
         elif etype == "_turn_error":
             state["error"] = ev.get("message") or "Assistant CLI error."
             state["streamed"] = bool(state.get("streamed") or ev.get("streamed_any_delta"))
+            state["sign_in"] = bool(ev.get("sign_in"))
             return
 
 
@@ -3794,6 +3819,7 @@ async def _answer_chat_turn(
                 state.get("error")
                 and use_resume
                 and not state.get("streamed")
+                and not state.get("sign_in")
                 and not _is_quota_error(state.get("error"))
             ):
                 logger.warning(
@@ -3838,7 +3864,11 @@ async def _answer_chat_turn(
                 _mark_quota_cooldown(att_provider, att_model, error_message)
             is_last = idx == len(attempts) - 1
             if state.get("streamed") or is_last:
-                yield {"type": "error", "message": error_message}
+                yield {
+                    "type": "error",
+                    "message": error_message,
+                    **({"sign_in": True} if state.get("sign_in") else {}),
+                }
                 return
             next_provider = attempts[idx + 1]["provider"]
             logger.warning(

@@ -36,6 +36,7 @@ from app.build_guide import (
     suggest_stage,
 )
 from app.cache import cache
+from app.cli_login import SignInError, cancel_sign_in, finish_sign_in, start_sign_in
 from app.cli_models import list_cli_models
 from app.cli_quota import cli_quota
 from app.config import CliProvider, get_settings
@@ -129,6 +130,7 @@ async def lifespan(_app: FastAPI):
             pass
         cancel_update_on_close()
         pob_engine.shutdown()
+        cancel_sign_in()
         await cache.close()
 
 
@@ -2233,6 +2235,33 @@ async def open_trade_link_endpoint(req: TradeLinkRequest):
     except Exception:
         opened = False
     return {"opened": bool(opened)}
+
+
+class SignInCodeRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=4096)
+
+
+@app.post("/api/sign-in/start", dependencies=[Depends(_same_site_request)])
+async def start_sign_in_endpoint():
+    """Open Google's sign-in page for `agy` in the default browser; the page ends with a code."""
+    try:
+        url = await start_sign_in()
+    except SignInError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    try:
+        opened = await asyncio.to_thread(webbrowser.open, url)
+    except Exception:
+        opened = False
+    return {"url": url, "opened": bool(opened)}
+
+
+@app.post("/api/sign-in/finish", dependencies=[Depends(_same_site_request)])
+async def finish_sign_in_endpoint(req: SignInCodeRequest):
+    """Hand over the code of the page. When it is refused, only a new start gives a usable link."""
+    code = "".join(req.code.split())  # a code copied over two lines
+    if not code:
+        raise HTTPException(status_code=400, detail="Paste the code first.")
+    return {"signed_in": await finish_sign_in(code)}
 
 
 @app.post("/api/overlay/launch", dependencies=[Depends(_same_site_request)])

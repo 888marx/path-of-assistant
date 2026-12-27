@@ -298,7 +298,8 @@ export type StreamEvent =
       character_memory: CharacterMemory;
     }
   | { type: "done"; usage: UsageStats }
-  | { type: "error"; message: string };
+  /** `sign_in`: the CLI has no Google account yet */
+  | { type: "error"; message: string; sign_in?: boolean };
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "";
@@ -1037,6 +1038,26 @@ export async function openTradeLink(e: { preventDefault: () => void }, url: stri
     // Opened here instead
   }
   window.open(url, "_blank", "noopener,noreferrer");
+}
+
+async function postSignIn<T>(step: "start" | "finish", body?: object): Promise<T> {
+  const res = await fetch(`${API_BASE}/api/sign-in/${step}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail || `API error (${res.status})`);
+  return res.json();
+}
+
+/** Opens Google's sign-in page in the default browser; the link is for when that did not work. */
+export function startSignIn(): Promise<{ url: string; opened: boolean }> {
+  return postSignIn("start");
+}
+
+/** False when the code was refused: only a new start gives a usable page. */
+export async function finishSignIn(code: string): Promise<boolean> {
+  return (await postSignIn<{ signed_in: boolean }>("finish", { code })).signed_in;
 }
 
 /** The most helpful mods for one slot, or null when nothing is clearly better. */

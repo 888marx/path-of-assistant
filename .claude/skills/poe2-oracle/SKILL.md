@@ -66,6 +66,8 @@ Run from the `backend/` directory using the project's virtual environment Python
   # Next passive points / respec measured by the installed PoB2 (--goal no_loss|dps|ehp, --mode next|respec)
   python scripts/poe2_tool.py support-gems --id <build id> --max-tier 4   # measured support swaps, before any support advice
   python scripts/poe2_tool.py try-skill --id <build id> --skill "Magnetic Salvo" --instead-of "Freezing Salvo"   # a skill the build does not have, calculated in a copy
+  python scripts/poe2_tool.py try-item --id <build id> --base "Lapis Amulet" --mod "+134 to maximum Life" --mod "+18% to all Elemental Resistances"   # any item, measured in a copy
+  python scripts/poe2_tool.py try-item --id <build id> --change "Amulet" --mod "+2 to Level of all Projectile Skills"   # the worn item after a craft
   python scripts/poe2_tool.py spirit-skills --id <build id>   # what the free Spirit could buy, measured now and while active
   python scripts/poe2_tool.py runes --id <build id> [--try "Weapon 1=Iron Rune, Greater Storm Rune"]   # measured, nothing is socketed
   python scripts/poe2_tool.py passive-respec --build <build id> --goal dps --points 5 --mode next

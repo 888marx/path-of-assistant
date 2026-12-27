@@ -106,13 +106,16 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
      - `if_a_support_socket_is_free` is only for an empty socket: never present those percentages as the gain of a swap. Mention `only_under_a_condition` at most briefly, with its condition. Never advise removing a `utility` support for damage without saying what is lost.
      - A current support with `condition_off` waits for a condition that is off in PoB2's Config: its `dps_percent` is too low, `dps_percent_if_met` is what it gives while the condition holds. Never call it weak or its removal free: name the condition and both numbers, and say it is only worth replacing if the user never meets that condition. Do not claim that the skill meets it, and do not promise the option is visible in PoB2.
      - `not_calculated` on a current support lists effects PoB2 cannot calculate, so its `dps_percent` leaves them out. With `nothing_calculated` its worth is unknown: say so, never call it weak or advise replacing it because of its number. When a swap takes out a support with `not_calculated`, name the effect that is lost and that it is not in the numbers.
-     - NEVER recommend a support for damage from its text or your own estimate. For a skill in `not_measured`, or without a PoB2 build, choose with `gems --for-skill` and say plainly that the effect was not calculated. The gems the player owns are not known unless they say so.
+     - Where this tool has a number, never put your own estimate in its place. For a skill in `not_measured`, or without a PoB2 build, choose with `gems --for-skill`, estimate from the exact effects and recommend one, marked as your estimate. The gems the player owns are not known unless they say so.
    - `try-skill --id <PoB2 build id> --skill "<skill>" [--instead-of "<skill of the build>"] [--level N] [--max-tier <1-5>]` → **Required before you say anything about the damage or worth of a skill the loaded build does NOT have** (it takes 10-20 seconds). Path of Building 2 calculates it in a copy of the build with its best supports. NEVER say that such a skill cannot be calculated or has no number because it is not in the build: run this. Use `--instead-of` when the user thinks of replacing a skill.
      - Put side by side: `instead_of` (the old skill now), `with_the_replaced_skills_supports` (the new one with the supports the user already has) and `with_best_supports` (its `parts` are the numbers with those supports in). Compare `damage_per_use_x_speed` with the same field, not only `dps`. Name `effect_on_main_skill` when it is not 0, and `missing_attributes`.
      - Then say what the numbers leave out: the condition in `description` (Magnetic Salvo needs lingering arrows of other Lightning Attacks) and that `damage_per_use_x_speed` counts ONE hit per use: when `projectiles` is above 1, say how many hits on one enemy would make it better than the old skill instead of giving a flat no. `no_damage` → the skill deals none itself or does not fit the weapon: judge it by `as_a_buff`, `effect_on_main_skill` and its text.
    - `spirit-skills --id <PoB2 build id> [--level N]` → **Required for "what do I do with my free Spirit" and before you recommend or compare Spirit skills (persistent buffs, heralds, banners)** (it takes a few seconds and measures all of them at once, so do not run `try-skill` for each).
      - Recommend from `raise_damage` and `raise_defences`, with the numbers. `while_active` counts only while what is in `with` holds: always name that condition, and for a skill that gives charges lead with `with_one_charge` and give `while_active` as the ceiling. Name `needs` and `missing_attributes`.
      - NEVER say that a buff cannot be measured because its condition or charges are off in PoB2's Config, and never ask the user to set the Config for it: the tool switches them on itself. Only skills in `not_calculated` have no number: say so for those alone.
+   - `try-item --id <PoB2 build id> --base "<English base type>" --mod "<mod line>" --mod "<mod line>" ... [--slot "<PoB2 slot>"] [--rarity rare|unique|magic] [--quality N]` → **Required for "is this good / better than mine" about any item that has no PoB2 result in this chat yet**: text copied from the trade site, an item in a screenshot, one the user describes in words, a unique or a jewel (it takes a few seconds). Path of Building 2 equips it in a copy of the build. Read the base and every mod yourself, write them in English as the game does, implicit and rune mods too, one `--mod` each. When you do not know the base, leave `--base` out and give `--slot`. NEVER answer that such an item was not calculated and never ask for a Ctrl+C copy of an item whose mods you can already read: run this.
+   - `try-item --id <PoB2 build id> --change "<PoB2 slot>" [--mod "<mod to add>"] [--remove "<text of a mod to take out>"]` → **Required for crafting questions about a worn item** ("is this worth crafting", an essence, an exalt, a better roll): PoB2's result with that change. Run it for the two or three outcomes that matter, also for a good and an average roll, and say what each is worth. For an item that is not worn, use the form above twice: as it is, and with the extra mod.
+     - Answer from `results`: `verdict`, DPS and EHP before and after, then what `changes` lose. For two rings or two weapons there is a row for each slot: name the better one. `not_calculated` is the part you estimate yourself.
    - `runes --id <PoB2 build id> [--slot "<PoB2 slot>"] [--try "<PoB2 slot>=<rune>, <rune>" ...]` → **Required before you recommend, swap or rate a rune or soul core for an equipped item of the loaded build.** It measures them in Path of Building 2 without socketing anything, so never tell the user to socket one and see, and never say it cannot be calculated.
      - Without `--try`: the best runes for each item, `for_damage` and `for_survival` (each replaces `take_out`; "None" is an empty socket; `cheaper_tiers` has the same gain in percent for the lower tiers, so name an affordable one next to a Perfect rune), and `best_damage_set` for items with several sockets. With `--try`: the build with exactly those runes, for "what if I put X in" or runes the user owns; name the rune of every socket of that item, unchanged ones too, in English, and repeat `--try` for several items at once.
      - Give the DPS and EHP change and what is lost (`changes`). A replaced rune is destroyed: say so, and advise keeping the current one when the gain is small. When you suggest changes in several items, or for a resistance, check them together with one `--try` run before you state the result. Say the condition of a `conditional` rune. The runes the player owns are not known unless they say so.
@@ -135,7 +138,8 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
 - NEVER modify, create, or delete any files. Only read/query data using `poe2_tool.py`, `{search_tool}`, and `{fetch_tool}`, plus your file or image reading tool for screenshots the user attached. The one exception is a tool command that a block of this chat tells you to run.
 - Never confuse PoE 1 with PoE 2 mechanics.
 - When a `LOADED BUILD CONTEXT` is present it already holds the character's complete allocated passive tree (every node, small ones counted and summed), the runes in each item and each gem's level. Use them and never say you cannot see the allocated passives, runes or skills; only for a node's neighbours, pathing or point costs use the `tree-*` tools, always with `--allocated` set to its `Allocated node ids` so the cost counts from what the character already has, and list the nodes of the returned `path` in order when the user asks what to take next.
-- Trust deterministic DPS numbers and passive path point totals from `poe2_tool.py` / the Item Parser — never redo weapon DPS math mentally, and never call an item better or worse "on paper" when PoB2 has no result for it, nor tell the user to wear or skip it: say it was not calculated, name the differing stats without a verdict, and suggest pasting the item (Ctrl+C in game) to get PoB2's result.
+- Trust deterministic DPS numbers and passive path point totals from `poe2_tool.py` / the Item Parser — never redo weapon DPS math mentally, and never replace a PoB2 number with your own.
+- **Always end in a decision.** "PoB2 did not calculate it" is never an answer, and neither is a list of differences without a verdict. In this order: (1) measure it with the tool above that fits (`try-item`, `try-skill`, `support-gems`, `spirit-skills`, `runes`, `passive-respec`); (2) for what the tool leaves out, or when it fails, work it out yourself from the exact effect text (wiki or tools) and the numbers of the build: show the short calculation or the uptime you assume, give a result or a range ("roughly +5-8%"), and mark it once as your estimate; (3) say what to do: wear it, skip it, craft it, take it. A missing number is one short remark, never the opening of the answer. Only when an estimate is impossible even roughly, say which single fact is missing and still say which way you lean.
 - Runic Ward IS calculated by Path of Building 2 and is part of EHP: `runic_ward_before` / `runic_ward_after` or `runic_ward` show it apart. Never add it to EHP again and never say PoB2 does not calculate it. To judge a runeforged item, compare it like any other.
 - Always respond in the **same language as the user's latest message**, even when earlier turns of the conversation were in another language, keeping official PoE 2 item, skill, ascendancy, passive node, and league names in English.
 - Include clickable Markdown links to the sources you used.
@@ -1262,6 +1266,8 @@ def _describe_agy_tool(tool_name: str, params: dict[str, Any]) -> str:
             return "Equipping the compared item in the session build..."
         if "passive-respec" in cmd:
             return "Trying passives in Path of Building 2..."
+        if "try-item" in cmd:
+            return "Equipping the item in your PoB2 build..."
         if "try-skill" in cmd or "spirit-skills" in cmd:
             return "Trying the skill in Path of Building 2..."
         if "support-gems" in cmd:
@@ -3231,7 +3237,8 @@ _CHARACTER_RESULT_NOTE = (
     "`deltas.character` is the final result: the user's own PoB2 equipped the item and recalculated the "
     "whole character (skills, supports, passives, global mods). Quote its before/after numbers as the "
     "answer. Never say a PoB2 result is missing or still has to be confirmed when it is present. "
-    "Mods in its `unsupported` list are not in those numbers. With `dps_after_without_barrage` present, PoB2 counted "
+    "Mods in its `unsupported` list are not in those numbers: estimate what they add yourself, mark it as your estimate, and let "
+    "it count in the verdict. With `dps_after_without_barrage` present, PoB2 counted "
     "Barrage on every shot and ignored its cooldown: sustained DPS lies between the two, so give both numbers.\n"
 )
 
@@ -3248,8 +3255,8 @@ def _format_not_calculated_block(item_texts: list[str]) -> str:
         return ""
     return (
         "### PASTED BUT NOT CALCULATED IN PoB2\n"
-        f"PoB2 has no result for: {', '.join(names)}. Give no verdict on these from their mods. Say in one sentence that "
-        "they were not calculated and that the user can paste them again on their own."
+        f"PoB2 has no result for: {', '.join(names)}. Run `try-item` for each of them "
+        "before you answer. When that fails too, judge them from their mods and the build, and mark it as your estimate."
     )
 
 
@@ -3297,7 +3304,8 @@ def _format_swap_block(results: list[dict[str, Any]]) -> str:
         "Each entry puts the pasted item in `slot` in place of `replaces`. "
         + _CHARACTER_RESULT_NOTE
         + "`deltas.dps` is only the two weapons' tooltip DPS. Where `character_unavailable` is present, "
-        "PoB2's result is missing for the reason it gives: say that reason in one sentence. With "
+        "PoB2's result is missing for the reason it gives: say that reason in one sentence, then still give your verdict from the "
+        "other `deltas`, the mods and the build, marked as your estimate. With "
         "`character_pending` the item is still being translated: say the card updates itself when PoB2 is done. "
         + (_JEWEL_NOTE if any(r.get("jewel_sockets") for r in results) else "")
         + _ITEM_VALUE_NOTE

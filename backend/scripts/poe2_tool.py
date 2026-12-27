@@ -72,6 +72,7 @@ from app.passive_respec import GOALS, MAX_POINTS, MODES
 from app.tools.equip_compared import equip_last_compared
 from app.tools.passive_respec_tool import respec_for_build, respec_for_session, stored_build_xml
 from app.rune_advice import rune_advice, try_runes
+from app.item_trial import try_item
 from app.skill_trial import spirit_skills, try_skill
 from app.support_advice import MAX_TIER, support_advice
 from app.tools.trade import EQUIPMENT_FILTERS, STAT_TYPE_ALIASES, STAT_TYPES, build_trade_search_link
@@ -148,6 +149,17 @@ def main() -> None:
     p_sp = sub.add_parser("spirit-skills", help="What the loaded build's free Spirit could buy, measured with the installed PoB2")
     p_sp.add_argument("--id", required=True)
     p_sp.add_argument("--level", type=int, default=None, help="Gem level; without it that of the main skill")
+
+    p_ti = sub.add_parser("try-item", help="Any item, or a worn one after a craft, measured with the installed PoB2")
+    p_ti.add_argument("--id", required=True)
+    p_ti.add_argument("--base", default=None, help="English base type, e.g. 'Lapis Amulet'; without it that of the item worn in --slot")
+    p_ti.add_argument("--mod", dest="mods", action="append", default=[], help="One English mod line, repeatable; implicits and runes too")
+    p_ti.add_argument("--slot", default=None, help="PoB2 slot, e.g. 'Ring 1'; without it every slot the item fits")
+    p_ti.add_argument("--change", default=None, metavar="SLOT", help="Start from the item worn here: --mod adds, --remove takes out")
+    p_ti.add_argument("--remove", action="append", default=[], help="Text of a mod to take out of the --change item")
+    p_ti.add_argument("--name", default=None)
+    p_ti.add_argument("--rarity", default="rare", choices=("normal", "magic", "rare", "unique"))
+    p_ti.add_argument("--quality", type=int, default=None)
 
     p_ru = sub.add_parser("runes", help="Runes for a loaded build, measured with the installed PoB2")
     p_ru.add_argument("--id", required=True)
@@ -302,6 +314,15 @@ def main() -> None:
         if isinstance(out, str):
             try:
                 out = spirit_skills(out, pob_engine, args.level)
+            finally:
+                pob_engine.shutdown()
+    elif args.cmd == "try-item":
+        out = stored_build_xml(args.id)
+        if isinstance(out, str):
+            try:
+                out = try_item(
+                    out, pob_engine, args.base, args.mods, args.slot, args.change, args.remove, args.name, args.rarity, args.quality
+                )
             finally:
                 pob_engine.shutdown()
     elif args.cmd == "runes":

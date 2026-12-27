@@ -269,6 +269,7 @@ function Select-AiProvider {
         "3" = @{ Id = "opencode"; Name = "OpenCode"; Install = "https://opencode.ai/docs/"; SignIn = "opencode auth login" }
         "4" = @{ Id = "claude"; Name = "Claude Code"; Install = "https://code.claude.com/docs/en/setup"; SignIn = "claude" }
     }
+    $guide = "https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md"
     while ($true) {
         Update-SessionPath
         $state = @{}
@@ -282,12 +283,20 @@ function Select-AiProvider {
         Write-Host "    [2] Codex         your own OpenAI Codex CLI ($($state['2']))"
         Write-Host "    [3] OpenCode      your own OpenCode CLI ($($state['3']))"
         Write-Host "    [4] Claude Code   your own Claude Code CLI ($($state['4']))"
+        Write-Host "    [5] Local AI      runs on your own PC: no account, no limits (opens the guide)"
         Write-Host "  You can change this later in the app's Settings." -ForegroundColor Gray
         $answer = "$(Read-Host '  Your choice (Enter = 1)')".Trim()
         if ($answer -eq "" -or $answer -eq "1") { return "agy" }
+        if ($answer -eq "5") {
+            Write-Info "Local AI guide: $guide"
+            Write-Info "It uses Ollama and OpenCode. When both are ready, choose 3 here."
+            Write-Info "Or press Enter now and switch to it later in the app's Settings."
+            try { Start-Process "$guide#option-b--want-to-run-100-locally-for-0-with-zero-limits" } catch {}
+            continue
+        }
         $choice = $others[$answer]
         if (-not $choice) {
-            Write-WarnLine "Please type 1, 2, 3 or 4."
+            Write-WarnLine "Please type a number from 1 to 5."
             continue
         }
         if ($state[$answer] -eq "not installed") {
@@ -301,6 +310,7 @@ function Select-AiProvider {
             if ((Read-Host "  Use Claude Code anyway? [y/N]") -notmatch '^\s*[yY]') { continue }
         }
         Write-Info "If you are not signed in to $($choice.Name) yet, run '$($choice.SignIn)' in a terminal."
+        if ($choice.Id -eq "opencode") { Write-Info "With a local model no sign-in is needed." }
         return $choice.Id
     }
 }

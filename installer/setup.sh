@@ -191,6 +191,7 @@ install_agy() {
 # Setup installs and signs in to Antigravity only.
 choose_provider() {
     local answer id name url sign_in
+    local guide="https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md"
     cli_state() { if command -v "$1" >/dev/null 2>&1; then echo "found on this computer"; else echo "not installed"; fi; }
     while true; do
         echo ""
@@ -199,6 +200,7 @@ choose_provider() {
         echo "    [2] Codex         your own OpenAI Codex CLI ($(cli_state codex))"
         echo "    [3] OpenCode      your own OpenCode CLI ($(cli_state opencode))"
         echo "    [4] Claude Code   your own Claude Code CLI ($(cli_state claude))"
+        echo "    [5] Local AI      runs on your own computer: no account, no limits (opens the guide)"
         echo "  You can change this later in the app's Settings."
         printf '  Your choice (Enter = 1): '
         read -r answer || answer=""
@@ -207,7 +209,18 @@ choose_provider() {
             2) id="codex"; name="Codex"; url="https://developers.openai.com/codex/cli"; sign_in="codex login" ;;
             3) id="opencode"; name="OpenCode"; url="https://opencode.ai/docs/"; sign_in="opencode auth login" ;;
             4) id="claude"; name="Claude Code"; url="https://code.claude.com/docs/en/setup"; sign_in="claude" ;;
-            *) warn_msg "Please type 1, 2, 3 or 4."; continue ;;
+            5)
+                info_msg "Local AI guide: ${guide}"
+                info_msg "It uses Ollama and OpenCode. When both are ready, choose 3 here."
+                info_msg "Or press Enter now and switch to it later in the app's Settings."
+                if command -v xdg-open >/dev/null 2>&1; then
+                    nohup xdg-open "${guide}#option-b--want-to-run-100-locally-for-0-with-zero-limits" >/dev/null 2>&1 </dev/null &
+                elif command -v open >/dev/null 2>&1; then
+                    open "${guide}#option-b--want-to-run-100-locally-for-0-with-zero-limits" >/dev/null 2>&1 || true
+                fi
+                continue
+                ;;
+            *) warn_msg "Please type a number from 1 to 5."; continue ;;
         esac
         if ! command -v "$id" >/dev/null 2>&1; then
             warn_msg "${name} is not installed. Install it from ${url} and choose it again, or press Enter for Antigravity."
@@ -222,6 +235,7 @@ choose_provider() {
             [[ "$answer" =~ ^[[:space:]]*[yY] ]] || continue
         fi
         info_msg "If you are not signed in to ${name} yet, run '${sign_in}' in a terminal."
+        if [ "$id" = "opencode" ]; then info_msg "With a local model no sign-in is needed."; fi
         PROVIDER="$id"
         return 0
     done

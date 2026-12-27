@@ -94,6 +94,7 @@ function Write-Info { param($m) Write-Host $m }
 function Write-Ok { param($m) Write-Host $m }
 function Write-WarnLine { param($m) Write-Host $m }
 function Update-SessionPath {}
+function Start-Process { param($u) Write-Host "OPENED $u" }
 function Get-Command { param($Name) if ($Name -in ($env:POA_CLIS -split ",")) { return $Name } }
 $script:answers = [System.Collections.Queue]@($env:POA_ANSWERS -split ",")
 function Read-Host { if ($script:answers.Count -eq 0) { Write-Host "ASKED TOO OFTEN"; exit 9 }; return $script:answers.Dequeue() }
@@ -111,11 +112,13 @@ Write-Host "AFTER=[$(Get-ConfiguredProvider)]"
         ("", "", "agy", "recommended"),
         ("1", "codex", "agy", ""),
         ("2", "codex", "codex", "codex login"),
-        ("3", "opencode", "opencode", "opencode auth login"),
+        ("3", "opencode", "opencode", "With a local model no sign-in is needed"),
         ("4,y", "claude", "claude", "may"),
         ("4,,", "claude", "agy", "suspend accounts"),  # Enter does not accept the warning
         ("2,", "", "agy", "Codex is not installed"),
-        ("9,2", "codex", "codex", "Please type 1, 2, 3 or 4"),
+        ("9,2", "codex", "codex", "Please type a number from 1 to 5"),
+        ("5,3", "opencode", "opencode", "OPENED https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md#"),
+        ("5,", "", "agy", "Local AI guide: https://"),
     ],
 )
 def test_first_setup_asks_for_the_ai(tmp_path, answers, clis, chosen, said):

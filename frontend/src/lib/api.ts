@@ -543,6 +543,27 @@ export async function parseMobalyticsBuild(
   return res.json();
 }
 
+/** A Mobalytics build page saved from the browser (Ctrl+S): the way in while Mobalytics blocks direct links. */
+export async function parseMobalyticsSavedPage(file: File, sessionId?: string | null): Promise<MobalyticsBuild> {
+  if (file.size > 5_000_000) throw new Error("The file is too large (max 5 MB).");
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("The file could not be read."));
+    reader.readAsDataURL(file);
+  });
+  const res = await fetch(`${API_BASE}/api/mobalytics/parse-file`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: file.name, content_base64: dataUrl.slice(dataUrl.indexOf(",") + 1), session_id: sessionId || null }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `Error (${res.status})` }));
+    throw new Error(err.detail || `Failed to read the saved Mobalytics page (${res.status})`);
+  }
+  return res.json();
+}
+
 /** End a turn on the server. Aborting the stream alone leaves it running so its reply is saved. */
 export async function stopChatTurn(turnId: string): Promise<void> {
   await fetch(`${API_BASE}/api/chat/stop/${encodeURIComponent(turnId)}`, { method: "POST" }).catch(
@@ -1267,7 +1288,7 @@ export function getBuildGuide(sessionId: string, variant: number) {
   return guideRequest(`?session_id=${encodeURIComponent(sessionId)}&variant=${variant}`);
 }
 
-/** Add the game's Build Planner file (.build), or the .zip Mobalytics exports, as this build's guide. */
+/** Add the game's Build Planner file (.build), the .zip Mobalytics exports, or a Mobalytics page saved from the browser as this build's guide. */
 export async function uploadBuildGuide(sessionId: string, file: File) {
   if (file.size > 5_000_000) throw new Error("The file is too large (max 5 MB).");
   const dataUrl = await new Promise<string>((resolve, reject) => {

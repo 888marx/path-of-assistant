@@ -709,7 +709,7 @@ export default function EquipmentPaperdoll({
         <input
           ref={fileRef}
           type="file"
-          accept=".build,.zip,.json"
+          accept=".build,.zip,.json,.html,.htm"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -767,7 +767,7 @@ export default function EquipmentPaperdoll({
                 ? "border-[#a78bfa] bg-[#2a1f45] text-[#ede9fe]"
                 : "border-[#4c3575] bg-[#181324] text-[#a78bfa] hover:border-[#a78bfa]"
             }`}
-            title="Import a Maxroll/Mobalytics guide link or upload a .build/.zip file"
+            title="Import a Maxroll/Mobalytics guide link, upload a .build/.zip file, or add a Mobalytics page saved from your browser (.html)"
           >
             {guideBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <BookOpen className="h-3 w-3" />}
             {t("equip.add_guide")}
@@ -844,7 +844,7 @@ export default function EquipmentPaperdoll({
             className="inline-flex items-center gap-1 rounded border border-[#3d2d5c] bg-[#1b1629] px-2 py-1 text-[11px] font-medium text-[#c4b5fd] transition hover:border-[#8b5cf6] disabled:opacity-45"
           >
             <Upload className="h-3 w-3" />
-            .build / .zip
+            .build / .zip / .html
           </button>
           <button
             type="button"

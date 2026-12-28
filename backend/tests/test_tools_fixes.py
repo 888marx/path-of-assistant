@@ -111,7 +111,7 @@ def test_mobalytics_bot_challenge_gives_an_honest_message(monkeypatch, response)
     message = str(err.value)
     assert "blocking automated requests" in message
     assert "pobb.in" in message and "share code" in message and "local" in message
-    assert ".zip" in message and "Add guide" in message
+    assert "Ctrl+S" in message and ".html" in message  # the saved-page way in while links are blocked
     assert len(seen) == 1  # one request, no second attempt with other headers
     # The app sends the message as it is, or the UI would not find its translation
     answer = TestClient(main_mod.app).post("/api/mobalytics/parse", json={"url": URL})

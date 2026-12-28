@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ExternalLink,
+  FileUp,
   GripVertical,
   Link2,
   Loader2,
@@ -17,6 +18,7 @@ import {
   MobalyticsItem,
   MobalyticsSkill,
   parseMobalyticsBuild,
+  parseMobalyticsSavedPage,
 } from "@/lib/api";
 
 interface MobalyticsPanelProps {
@@ -44,8 +46,10 @@ export default function MobalyticsPanel({
 }: MobalyticsPanelProps) {
   const [urlInput, setUrlInput] = useState(build?.url || "");
   const [loading, setLoading] = useState(false);
+  const [fileBusy, setFileBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<InspectorTab>("items");
+  const savedPageRef = useRef<HTMLInputElement>(null);
 
   const variant = build?.variants?.[activeVariantIdx] || build?.variants?.[0] || null;
 
@@ -63,6 +67,24 @@ export default function MobalyticsPanel({
       setError(err instanceof Error ? err.message : "Could not load build.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  /** A Mobalytics page saved from the user's browser (Ctrl+S) — the way in while links are blocked. */
+  const handleSavedPage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || loading || fileBusy) return;
+    setFileBusy(true);
+    setError(null);
+    try {
+      const parsed = await parseMobalyticsSavedPage(file, sessionId);
+      onBuildLoaded(parsed);
+      onVariantChange(0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read the saved page.");
+    } finally {
+      setFileBusy(false);
     }
   };
 
@@ -126,6 +148,17 @@ export default function MobalyticsPanel({
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Import"}
           </button>
         </div>
+        <input ref={savedPageRef} type="file" accept=".html,.htm,.mhtml" className="hidden" onChange={handleSavedPage} />
+        <button
+          type="button"
+          disabled={loading || fileBusy}
+          onClick={() => savedPageRef.current?.click()}
+          title="While Mobalytics blocks direct links: open the build link in your browser, save the page (Ctrl+S) after it fully loads, and add the saved .html file here."
+          className="mt-1.5 inline-flex w-full items-center justify-center gap-1.5 rounded border border-[#3d2d5c] bg-[#1b1629] px-2 py-1.5 text-[11px] font-medium text-[#c4b5fd] transition hover:border-[#8b5cf6] disabled:opacity-40"
+        >
+          {fileBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileUp className="h-3 w-3" />}
+          Add saved page (.html)
+        </button>
         {error && (
           <div className="mt-2 rounded border border-[#8b5cf6]/60 bg-[#240d0f] px-2.5 py-1.5 text-[11px] text-[#f2a7a7]">
             {error}
@@ -145,7 +178,8 @@ export default function MobalyticsPanel({
           <p className="mt-1.5 text-xs leading-relaxed text-[#92919c]">
             Inspect all gear with artwork, linked support gems, and passive nodes here.{" "}
             <strong className="text-[#a78bfa]">Drag or click</strong> any card into chat to ask
-            Assistant about its role and upgrades.
+            Assistant about its role and upgrades. While Mobalytics blocks direct links, save the
+            page from your browser (Ctrl+S) and add it with <strong className="text-[#a78bfa]">Add saved page</strong>.
           </p>
         </div>
       ) : (

@@ -73,7 +73,11 @@ from app.item_translate import (
 from app.item_upgrades import find_upgrades
 from app.item_value import assess_item, price_spec
 from app.passive_respec import MAX_POINTS, passive_respec, remember_for_chat
-from app.mobalytics_parser import MobalyticsBlockedError, fetch_and_parse_mobalytics_build
+from app.mobalytics_parser import (
+    MobalyticsBlockedError,
+    fetch_and_parse_mobalytics_build,
+    parse_saved_mobalytics_page,
+)
 from app.overlay_state import overlay_hub
 from app.passive_tree import get_passive_tree
 from app.poe_account import character_response_hash, poe_account
@@ -315,6 +319,14 @@ class ChatRequest(BaseModel):
 
 class ParseMobalyticsRequest(BaseModel):
     url: str = Field(..., min_length=10, max_length=500)
+    session_id: str | None = None
+
+
+class MobalyticsPageUploadRequest(BaseModel):
+    """A Mobalytics build page saved from the user's own browser, while the link itself is blocked."""
+
+    filename: str = Field(default="saved-page.html", min_length=1, max_length=255)
+    content_base64: str = Field(..., min_length=1, max_length=MAX_UPLOAD_BYTES * 4 // 3 + 8)
     session_id: str | None = None
 
 
@@ -858,7 +870,7 @@ async def import_build_guide_url_endpoint(req: GuideUrlRequest):
 
 @app.post("/api/build-guide")
 async def upload_build_guide_endpoint(req: GuideUploadRequest):
-    """Add a .build file or a Mobalytics .zip as this build's guide."""
+    """Add a .build file, a Mobalytics .zip, or a Mobalytics page saved from the browser as this build's guide."""
     session = _guide_session(req.session_id)
     try:
         content = base64.b64decode(req.content_base64, validate=True)
@@ -1448,39 +1460,59 @@ async def parse_mobalytics_endpoint(req: ParseMobalyticsRequest):
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Could not read the Mobalytics page: {exc}")
 
-    # Create or attach an isolated Environment for this Mobalytics build URL!
+    return {**build, "session": _bind_mobalytics_session(build, req.session_id)}
+
+
+def _bind_mobalytics_session(build: dict, session_id: str | None) -> dict:
+    """Create or attach an isolated Environment for this Mobalytics build."""
     env_key = build["url"]
     env_title = build["title"]
-    created_session = None
 
-    if req.session_id:
-        existing = session_store.get_session(req.session_id, include_messages=True, include_build=False)
+    if session_id:
+        existing = session_store.get_session(session_id, include_messages=True, include_build=False)
         # If current session is empty & general, bind it to this build environment;
         # otherwise create a brand-new isolated session under this build's environment so builds NEVER mix!
         if existing and existing["env_key"] == "general" and len(existing.get("messages") or []) == 0:
-            created_session = session_store.update_session(
-                req.session_id,
+            return session_store.update_session(
+                session_id,
                 title=f"{env_title} — Chat 1",
                 env_key=env_key,
                 env_title=env_title,
                 loaded_build=build,
             )
-        else:
-            created_session = session_store.create_session(
-                title=f"{env_title} — New Chat",
-                env_key=env_key,
-                env_title=env_title,
-                loaded_build=build,
-            )
-    else:
-        created_session = session_store.create_session(
-            title=f"{env_title} — Chat 1",
+        return session_store.create_session(
+            title=f"{env_title} — New Chat",
             env_key=env_key,
             env_title=env_title,
             loaded_build=build,
         )
+    return session_store.create_session(
+        title=f"{env_title} — Chat 1",
+        env_key=env_key,
+        env_title=env_title,
+        loaded_build=build,
+    )
 
-    return {**build, "session": created_session}
+
+@app.post("/api/mobalytics/parse-file")
+async def parse_mobalytics_saved_page_endpoint(req: MobalyticsPageUploadRequest):
+    """Read a Mobalytics build page saved from the browser (Ctrl+S).
+
+    Mobalytics answers automated requests with a bot challenge, so a saved page is the way in
+    while it blocks links; reading local text the user saved is not bypassing anything.
+    """
+    try:
+        content = base64.b64decode(req.content_base64, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail="The uploaded file could not be decoded.") from exc
+
+    html = content.decode("utf-8-sig", errors="replace")
+    try:
+        build = parse_saved_mobalytics_page(html, req.filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {**build, "session": _bind_mobalytics_session(build, req.session_id)}
 
 
 def _overlay_build_from_session(build: dict, stored: dict) -> dict:

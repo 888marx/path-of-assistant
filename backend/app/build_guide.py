@@ -180,9 +180,16 @@ def _load_json(raw: bytes, filename: str) -> dict[str, Any] | None:
 
 
 def parse_guide(filename: str, content: bytes) -> dict[str, Any]:
-    """Turn an uploaded .build or .zip into a guide; ValueError says what is wrong with the file."""
+    """Turn an uploaded .build, .zip, or a Mobalytics page saved from the browser (.html) into a guide;
+    ValueError says what is wrong with the file."""
     if len(content) > MAX_UPLOAD_BYTES:
         raise ValueError(f"The file is too large (max {MAX_UPLOAD_BYTES // 1_000_000} MB).")
+    if b"userGeneratedDocumentBySlug" in content or b"__PRELOADED_STATE__" in content:
+        # A Mobalytics build page saved from the user's own browser (the link itself is blocked).
+        from app.mobalytics_parser import parse_saved_mobalytics_page
+
+        html = content.decode("utf-8-sig", errors="replace")
+        return parse_mobalytics_build_as_guide(parse_saved_mobalytics_page(html, filename))
     found: list[tuple[dict[str, Any], str]] = []
     if zipfile.is_zipfile(io.BytesIO(content)):
         try:
@@ -199,6 +206,11 @@ def parse_guide(filename: str, content: bytes) -> dict[str, Any]:
         except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError) as exc:
             raise ValueError("The .zip could not be read.") from exc
     else:
+        if filename.lower().endswith((".html", ".htm")):
+            raise ValueError(
+                "This is not a Mobalytics build page saved from the browser. Open the build link in "
+                "your browser, wait for the page to load, save it (Ctrl+S), and upload the .html file here."
+            )
         data = _load_json(content, filename)
         if data:
             found.append((data, filename))

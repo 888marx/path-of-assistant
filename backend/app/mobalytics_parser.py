@@ -217,22 +217,16 @@ def _collect_rich_text(content_blocks: list[Any]) -> str:
     return "\n".join(snippets)[:3500]
 
 
-def parse_mobalytics_html(html: str, url: str) -> dict[str, Any]:
-    """Parse structured PoE 2 build, equipment artwork, skill gems, and passives from Mobalytics HTML."""
-    match = PRELOADED_RE.search(html)
-    if not match:
-        raise ValueError("Could not find build data (__PRELOADED_STATE__) on this Mobalytics page.")
+def _find_build_document(state: Any) -> dict[str, Any] | None:
+    """The build document inside a parsed Mobalytics page state, when one is there."""
+    poe2 = state.get("poe2State") if isinstance(state, dict) else None
+    apollo = poe2.get("apollo") if isinstance(poe2, dict) else None
+    graphql = apollo.get("graphqlV2") if isinstance(apollo, dict) else None
+    queries = graphql.get("queries") if isinstance(graphql, dict) else None
 
-    state = json.loads(match.group(1))
-    queries = (
-        state.get("poe2State", {})
-        .get("apollo", {})
-        .get("graphqlV2", {})
-        .get("queries", [])
-    )
-
-    doc: dict[str, Any] | None = None
-    for q in queries:
+    for q in queries if isinstance(queries, list) else []:
+        if not isinstance(q, dict):
+            continue
         data_list = (q.get("state") or {}).get("data") or []
         if isinstance(data_list, list):
             for entry in data_list:
@@ -245,14 +239,53 @@ def parse_mobalytics_html(html: str, url: str) -> dict[str, Any]:
                     .get("data")
                 )
                 if isinstance(ug, dict) and ug.get("data"):
-                    doc = ug
-                    break
-        if doc:
-            break
+                    return ug
+    return None
+
+
+def _deep_find_build_document(obj: Any, depth: int = 0) -> dict[str, Any] | None:
+    """The same document found by walking any JSON tree. The site may keep its build data in
+    another global (e.g. __NEXT_DATA__ or __APOLLO_STATE__) now, so a saved page is read
+    wherever that shape actually sits."""
+    if depth > 12 or not isinstance(obj, (dict, list)):
+        return None
+    if isinstance(obj, dict):
+        documents = obj.get("documents")
+        if isinstance(documents, dict):
+            ug = documents.get("userGeneratedDocumentBySlug")
+            if isinstance(ug, dict):
+                doc = ug.get("data")
+                if isinstance(doc, dict) and isinstance(doc.get("data"), dict):
+                    return doc
+        for value in obj.values():
+            found = _deep_find_build_document(value, depth + 1)
+            if found:
+                return found
+        return None
+    for value in obj:
+        found = _deep_find_build_document(value, depth + 1)
+        if found:
+            return found
+    return None
+
+
+def parse_mobalytics_html(html: str, url: str) -> dict[str, Any]:
+    """Parse structured PoE 2 build, equipment artwork, skill gems, and passives from Mobalytics HTML."""
+    match = PRELOADED_RE.search(html)
+    if not match:
+        raise ValueError("Could not find build data (__PRELOADED_STATE__) on this Mobalytics page.")
+
+    state = json.loads(match.group(1))
+    doc = _find_build_document(state)
 
     if not doc:
         raise ValueError("No valid PoE 2 Mobalytics build document was found at this URL (404 or empty page).")
 
+    return _build_from_doc(doc, url)
+
+
+def _build_from_doc(doc: dict[str, Any], url: str) -> dict[str, Any]:
+    """Everything past finding the build document: items, skills, passives and notes of one build."""
     doc_data = doc.get("data") or {}
     content_blocks = doc.get("content") or []
 
@@ -328,10 +361,65 @@ def parse_mobalytics_html(html: str, url: str) -> dict[str, Any]:
 
 
 MOBALYTICS_BLOCKED_MESSAGE = (
-    "Mobalytics is blocking automated requests right now, so this link cannot be read. Load your character from "
-    "Path of Building 2 (your local PoB2 save, a pobb.in link or a PoB2 share code), then download the guide's .zip "
-    "on Mobalytics and add it with \"Add guide\" in the app's Equipment tab."
+    "Mobalytics is blocking automated requests right now, so this link cannot be read. Open the link in your "
+    "browser, save the page (Ctrl+S) and add the saved .html file with the upload button here — or load your "
+    "character from Path of Building 2 (your local PoB2 save, a pobb.in link or a PoB2 share code)."
 )
+
+_SAVED_URL_PATTERNS = (
+    re.compile(r'<link[^>]+rel="canonical"[^>]+href="(https://(?:www\.)?mobalytics\.gg/poe-2/builds/[^"]+)"', re.I),
+    re.compile(r'property="og:url"[^>]*content="(https://(?:www\.)?mobalytics\.gg/poe-2/builds/[^"]+)"', re.I),
+    re.compile(r"(https://(?:www\.)?mobalytics\.gg/poe-2/builds/[A-Za-z0-9._%-]+)"),
+)
+
+_GLOBAL_STATE_RE = re.compile(
+    r"__(?:PRELOADED_STATE|NEXT_DATA|APOLLO_STATE)__(?:\s*=\s*|\"[^>]*>\s*)(\{.*?\})\s*;?\s*(?:</script>|\Z)",
+    re.S,
+)
+
+
+def extract_saved_page_url(html: str) -> str | None:
+    """The build link a saved Mobalytics page carries in its own head (canonical / og:url)."""
+    head = html[:300_000]
+    for pattern in _SAVED_URL_PATTERNS:
+        match = pattern.search(head)
+        if match:
+            return match.group(1)
+    return None
+
+
+def parse_saved_mobalytics_page(html: str, filename: str = "") -> dict[str, Any]:
+    """Parse a Mobalytics build page the user saved from their own browser (Ctrl+S).
+
+    Mobalytics answers automated fetches with a bot challenge, and this code never works around
+    it; a page the user saved is ordinary local text, and reading it is not bypassing anything.
+    """
+    if "mobalytics" not in html[:400_000].lower() and "userGeneratedDocumentBySlug" not in html:
+        raise ValueError(
+            "This file does not look like a saved Mobalytics build page. Open the link in your "
+            "browser, let the page load fully, save it (Ctrl+S) and upload the .html file."
+        )
+
+    url = extract_saved_page_url(html) or filename.strip() or "Saved Mobalytics page"
+
+    try:
+        return parse_mobalytics_html(html, url)
+    except ValueError:
+        pass  # The site may keep its build data in another global now; look for it anywhere.
+
+    for match in _GLOBAL_STATE_RE.finditer(html):
+        try:
+            state = json.loads(match.group(1))
+        except ValueError:
+            continue
+        doc = _deep_find_build_document(state)
+        if doc:
+            return _build_from_doc(doc, url)
+
+    raise ValueError(
+        "Could not find the build data in this saved page. Open the link in your browser again, "
+        "wait until the gear list has fully loaded, save the page (Ctrl+S), and upload it here."
+    )
 _CHALLENGE_MARKERS = ("just a moment", "cf-chl", "challenge-platform", "cf-browser-verification", "attention required")
 
 

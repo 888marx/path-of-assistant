@@ -9,6 +9,7 @@ import {
   LogIn,
   RefreshCw,
   Swords,
+  Trash2,
   Users,
 } from "lucide-react";
 import {
@@ -35,6 +36,7 @@ interface CharacterSwitcherProps {
   ehpShort: string | null;
   buildSessions: SwitcherBuildSession[];
   onSelectSession: (sessionId: string) => void;
+  onDeleteEnv?: (envKey: string) => Promise<void> | void;
   onCharacterImported: (build: MobalyticsBuild) => Promise<void> | void;
   onSyncLocalPoB: () => void;
   onOpenImport: () => void;
@@ -48,6 +50,7 @@ export default function CharacterSwitcher({
   ehpShort,
   buildSessions,
   onSelectSession,
+  onDeleteEnv,
   onCharacterImported,
   onSyncLocalPoB,
   onOpenImport,
@@ -58,6 +61,7 @@ export default function CharacterSwitcher({
   const [characters, setCharacters] = useState<PoeCharacterSummary[] | null>(null);
   const [loadingAccount, setLoadingAccount] = useState(false);
   const [importingName, setImportingName] = useState<string | null>(null);
+  const [deletingEnvKey, setDeletingEnvKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
 
@@ -167,21 +171,33 @@ export default function CharacterSwitcher({
             <div className="max-h-40 space-y-0.5 overflow-y-auto">
               {buildSessions.map((s) => {
                 const isActive = s.envKey === activeEnvKey;
+                const envLower = s.envKey.toLowerCase();
+                const titleLower = s.envTitle.trim().toLowerCase();
+                const isFromPoeLogin =
+                  envLower.startsWith("poe:") ||
+                  envLower.startsWith("poe-account:") ||
+                  Boolean(
+                    characters?.some((c) => c.name.trim().toLowerCase() === titleLower)
+                  );
+                const canDelete = Boolean(onDeleteEnv && !isFromPoeLogin);
+                const isDeleting = deletingEnvKey === s.envKey;
                 return (
-                  <button
+                  <div
                     key={s.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectSession(s.id);
-                      setOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                    className={`group flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 transition ${
                       isActive
                         ? "bg-[#1b1629] text-[#f5f3ee] ring-1 ring-[#8b5cf6]/45"
                         : "text-[#cfced6] hover:bg-[#191922]"
                     }`}
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectSession(s.id);
+                        setOpen(false);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
                       <Swords
                         className={`h-3.5 w-3.5 shrink-0 ${
                           isActive ? "text-[#a78bfa]" : "text-[#787882]"
@@ -193,9 +209,35 @@ export default function CharacterSwitcher({
                           <div className="truncate text-[10px] text-[#82818c]">{s.badge}</div>
                         )}
                       </div>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[#a78bfa]" />}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          disabled={Boolean(deletingEnvKey)}
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            if (!onDeleteEnv) return;
+                            setDeletingEnvKey(s.envKey);
+                            try {
+                              await onDeleteEnv(s.envKey);
+                            } finally {
+                              setDeletingEnvKey(null);
+                            }
+                          }}
+                          title="Delete this imported build"
+                          className="rounded p-1 text-[#787882] transition hover:bg-[#2a1f36] hover:text-rose-400 disabled:opacity-40"
+                        >
+                          {isDeleting ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                        </button>
+                      )}
                     </div>
-                    {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[#a78bfa]" />}
-                  </button>
+                  </div>
                 );
               })}
             </div>

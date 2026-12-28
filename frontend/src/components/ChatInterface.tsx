@@ -164,6 +164,161 @@ const EMPTY_MEMORY: CharacterMemory = {
   notes: "",
 };
 
+function MessageActivity({
+  statuses,
+  isStreaming,
+  hasContent,
+  analyzingLabel,
+  translateStatus,
+}: {
+  statuses: string[];
+  isStreaming?: boolean;
+  hasContent: boolean;
+  analyzingLabel: string;
+  translateStatus: (s: string) => string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const showActiveBar = Boolean(isStreaming && (!hasContent || statuses.length > 0));
+  const latest = statuses.length > 0 ? translateStatus(statuses[statuses.length - 1]) : analyzingLabel;
+
+  if (!showActiveBar && statuses.length === 0) return null;
+
+  if (showActiveBar) {
+    return (
+      <div className="mb-2.5 overflow-hidden rounded-lg border border-[#2d2444] bg-[#13111c]">
+        <button
+          type="button"
+          onClick={() => statuses.length > 1 && setExpanded((v) => !v)}
+          className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-[#d6d2e4] ${
+            statuses.length > 1 ? "cursor-pointer hover:bg-[#1a1628]" : "cursor-default"
+          }`}
+        >
+          <span className="flex min-w-0 items-center gap-2.5">
+            <svg
+              className="poa-spinner-svg h-4 w-4 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle
+                cx="12"
+                cy="12"
+                r="9.5"
+                stroke="rgba(167,139,250,0.18)"
+                strokeWidth="2.2"
+              />
+              <circle
+                cx="12"
+                cy="12"
+                r="9.5"
+                stroke="#a78bfa"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                className="poa-spinner-arc"
+              />
+            </svg>
+            <span className="truncate">{latest}</span>
+          </span>
+          {statuses.length > 1 && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[#1f1930] px-1.5 py-0.5 text-[10px] font-medium text-[#b8abdb]">
+              {statuses.length} steps
+              {expanded ? (
+                <ChevronDown className="h-3 w-3" />
+              ) : (
+                <ChevronRight className="h-3 w-3" />
+              )}
+            </span>
+          )}
+        </button>
+        {expanded && statuses.length > 1 && (
+          <div className="max-h-40 space-y-1 overflow-y-auto border-t border-[#221b35] bg-[#0f0d16] px-3 py-2 text-[11px] text-[#9b93b5]">
+            {statuses.map((st, idx) => (
+              <div key={`${st}-${idx}`} className="flex items-center gap-1.5 truncate">
+                <span className="h-1 w-1 shrink-0 rounded-full bg-[#7c3aed]" />
+                <span className="truncate">{translateStatus(st)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="poa-loading-bar" aria-hidden="true" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="mb-2.5">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="inline-flex items-center gap-1.5 rounded-md border border-[#22222a] bg-[#121218] px-2 py-1 text-[11px] text-[#9b95b0] transition hover:border-[#3d2d5c] hover:text-[#d6d2e4]"
+      >
+        <Sparkles className="h-3 w-3 text-[#8b5cf6]" />
+        <span>
+          Analyzed {statuses.length} {statuses.length === 1 ? "step" : "steps"}
+        </span>
+        {expanded ? (
+          <ChevronDown className="h-3 w-3 text-[#7c7b88]" />
+        ) : (
+          <ChevronRight className="h-3 w-3 text-[#7c7b88]" />
+        )}
+      </button>
+      {expanded && (
+        <div className="mt-1.5 max-h-44 space-y-1 overflow-y-auto rounded-lg border border-[#22222a] bg-[#0f0f15] px-3 py-2 text-[11px] text-[#9690ac]">
+          {statuses.map((st, idx) => (
+            <div key={`${st}-${idx}`} className="flex items-center gap-1.5 truncate">
+              <BookOpen className="h-3 w-3 shrink-0 text-[#7c3aed]" />
+              <span className="truncate">{translateStatus(st)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MessageSources({ sources }: { sources: SourceCitation[] }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!sources.length) return null;
+  return (
+    <div className="mt-3 border-t border-[#1e1e26] pt-2">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] text-[#8e8d98] transition hover:bg-[#16161f] hover:text-[#c4b5fd]"
+      >
+        <Link2 className="h-3 w-3 text-[#8b5cf6]" />
+        <span>
+          Sources ({sources.length})
+        </span>
+        {expanded ? (
+          <ChevronDown className="h-3 w-3" />
+        ) : (
+          <ChevronRight className="h-3 w-3" />
+        )}
+      </button>
+      {expanded && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {sources.map((src) => (
+            <a
+              key={src.url}
+              href={src.url}
+              onClick={(e) => void openTradeLink(e, src.url)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] ${domainBadgeClass(
+                src.domain
+              )}`}
+            >
+              <span className="max-w-[180px] truncate">{src.title}</span>
+              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function domainBadgeClass(domain: string): string {
   if (domain.includes("mobalytics")) {
     return "border-[#6b2f5c]/50 bg-[#23101f] text-[#e0a8d4]";
@@ -756,6 +911,36 @@ export default function ChatInterface() {
       }
     } catch {
       // Yoksay
+    }
+  };
+
+  const handleDeleteBuildEnv = async (envKey: string) => {
+    const toDelete = sessions.filter((s) => (s.env_key || "general") === envKey);
+    if (toDelete.length === 0) return;
+    const deletedIds = new Set<string>();
+    for (const s of toDelete) {
+      try {
+        await deleteSession(s.id);
+        deletedIds.add(s.id);
+      } catch {
+        // Ignore individual failures
+      }
+    }
+    if (deletedIds.size === 0) return;
+    const remaining = sessions.filter((s) => !deletedIds.has(s.id));
+    setSessions(remaining);
+    if (activeSessionId && deletedIds.has(activeSessionId)) {
+      if (remaining.length > 0) {
+        await loadSession(remaining[0].id);
+      } else {
+        setActiveSessionId(null);
+        setActiveEnvKey("general");
+        setActiveEnvTitle("General");
+        setActiveTitle("New Build Session");
+        setActiveMemory(EMPTY_MEMORY);
+        setLoadedBuild(null);
+        setMessages([]);
+      }
     }
   };
 
@@ -1910,6 +2095,7 @@ export default function ChatInterface() {
                   ehpShort={ehpShort}
                   buildSessions={switcherBuildSessions}
                   onSelectSession={(sid) => void loadSession(sid)}
+                  onDeleteEnv={handleDeleteBuildEnv}
                   onCharacterImported={handleCharacterImported}
                   onSyncLocalPoB={handleSyncLocalPoB}
                   onOpenImport={() => setImportPopoverOpen(true)}
@@ -2687,26 +2873,13 @@ export default function ChatInterface() {
                     </div>
                   ) : (
                     <div className="w-full border-l-2 border-[#a78bfa]/50 pl-4">
-                      {msg.statuses && msg.statuses.length > 0 && (
-                        <div className="mb-2.5 space-y-1">
-                          {msg.statuses.map((st, idx) => {
-                            const isLatest = msg.isStreaming && idx === msg.statuses!.length - 1;
-                            return (
-                              <div
-                                key={`${st}-${idx}`}
-                                className="flex items-center gap-1.5 text-xs text-[#9e8688]"
-                              >
-                                {isLatest ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#e05252]" />
-                                ) : (
-                                  <BookOpen className="h-3.5 w-3.5 text-[#8b5cf6]" />
-                                )}
-                                <span className="truncate">{ts(st)}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
+                      <MessageActivity
+                        statuses={msg.statuses || []}
+                        isStreaming={msg.isStreaming}
+                        hasContent={Boolean(msg.content)}
+                        analyzingLabel={t("chat.analyzing")}
+                        translateStatus={ts}
+                      />
 
                       {msg.comparisons?.map((card, idx) => (
                         <ChatItemComparison
@@ -2730,11 +2903,6 @@ export default function ChatInterface() {
                           onHoverPassiveNode={handleHoverPassiveNode}
                           onClickPassiveNode={handleClickPassiveNode}
                         />
-                      ) : msg.isStreaming ? (
-                        <div className="flex items-center gap-2 text-xs text-[#9e8c88]">
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#e05252]" />
-                          <span>{t("chat.analyzing")}</span>
-                        </div>
                       ) : null}
 
                       {msg.passivePlan && (
@@ -2774,23 +2942,7 @@ export default function ChatInterface() {
                       )}
 
                       {msg.sources && msg.sources.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-1.5 border-t border-[#22222a] pt-2.5">
-                          {msg.sources.map((src) => (
-                            <a
-                              key={src.url}
-                              href={src.url}
-                              onClick={(e) => void openTradeLink(e, src.url)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] ${domainBadgeClass(
-                                src.domain
-                              )}`}
-                            >
-                              <span className="max-w-[160px] truncate">{src.title}</span>
-                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                            </a>
-                          ))}
-                        </div>
+                        <MessageSources sources={msg.sources} />
                       )}
                     </div>
                   )}

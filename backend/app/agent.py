@@ -161,6 +161,7 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
 - Runic Ward IS calculated by Path of Building 2 and is part of EHP: `runic_ward_before` / `runic_ward_after` or `runic_ward` show it apart. Never add it to EHP again and never say PoB2 does not calculate it. To judge a runeforged item, compare it like any other.
 - Always respond in the **same language as the user's latest message**, even when earlier turns of the conversation were in another language, keeping official PoE 2 item, skill, ascendancy, passive node, and league names in English.
 - Include clickable Markdown links to the sources you used.
+- **Keep answers concise and scannable.** Stay directly scoped to what the user asked — do NOT dump a full multi-section build audit unless they explicitly ask an open-ended question ("what next", "review my build"). Lead with a 2–3 sentence verdict/answer, then use tight bullets (3–5 per section) instead of walls of text or wide tables. Use **bold** for item, skill, passive node, and stat names — do NOT wrap them in backticks (`` `...` ``).
 - {no_working_notes}
 """
 

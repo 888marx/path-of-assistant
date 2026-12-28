@@ -89,15 +89,15 @@ html:lang(ko) .font-mono {
 }
 
 .poe-markdown p {
-  margin-bottom: 0.65rem;
-  line-height: 1.7;
+  margin-bottom: 0.55rem;
+  line-height: 1.62;
   color: #dcdad5;
 }
 
 .poe-markdown ul,
 .poe-markdown ol {
-  margin-left: 1.25rem;
-  margin-bottom: 0.75rem;
+  margin-left: 1.15rem;
+  margin-bottom: 0.6rem;
 }
 
 .poe-markdown ul {
@@ -108,8 +108,8 @@ html:lang(ko) .font-mono {
 }
 
 .poe-markdown li {
-  margin-bottom: 0.32rem;
-  line-height: 1.64;
+  margin-bottom: 0.24rem;
+  line-height: 1.56;
   color: #dcdad5;
 }
 
@@ -121,8 +121,8 @@ html:lang(ko) .font-mono {
 .poe-markdown table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.85rem 0;
-  font-size: 0.85rem;
+  margin: 0.65rem 0;
+  font-size: 0.82rem;
   overflow-x: auto;
   display: block;
 }
@@ -131,25 +131,25 @@ html:lang(ko) .font-mono {
   background-color: #141418;
   color: #c4b5fd;
   text-align: left;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid #22222a;
+  padding: 0.42rem 0.65rem;
+  border: 1px solid #1e1e26;
   font-weight: 600;
 }
 
 .poe-markdown td {
-  padding: 0.5rem 0.75rem;
-  border: 1px solid #22222a;
+  padding: 0.42rem 0.65rem;
+  border: 1px solid #1e1e26;
   color: #dcdad5;
   background-color: #0f0f13;
 }
 
 .poe-markdown code {
-  background-color: #16161d;
-  border: 1px solid #282834;
-  color: #c4b5fd;
-  padding: 0.1rem 0.35rem;
+  background-color: rgba(139, 92, 246, 0.08);
+  border: none;
+  color: #d8c8ff;
+  padding: 0.05rem 0.28rem;
   border-radius: 0.25rem;
-  font-size: 0.85em;
+  font-size: 0.88em;
 }
 
 .poe-markdown pre {
@@ -176,6 +176,80 @@ html:lang(ko) .font-mono {
 
 .poe-markdown a:hover {
   color: #c4b5fd;
+}
+
+@keyframes poa-spin-linear {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes poa-dash {
+  0% {
+    stroke-dasharray: 1, 60;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 42, 60;
+    stroke-dashoffset: -15;
+  }
+  100% {
+    stroke-dasharray: 1, 60;
+    stroke-dashoffset: -59.7;
+  }
+}
+
+@keyframes poa-wave {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0%, 0, 0);
+  }
+}
+
+.poa-spinner-svg {
+  will-change: transform;
+  transform: translateZ(0);
+  animation: poa-spin-linear 1.6s linear infinite;
+}
+
+.poa-spinner-arc {
+  animation: poa-dash 1.4s ease-in-out infinite;
+}
+
+.poa-loading-bar {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  overflow: hidden;
+  background: rgba(139, 92, 246, 0.1);
+}
+
+.poa-loading-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 200%;
+  will-change: transform;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(139, 92, 246, 0.55) 18%,
+    rgba(196, 181, 253, 0.9) 25%,
+    rgba(139, 92, 246, 0.55) 32%,
+    transparent 50%,
+    rgba(139, 92, 246, 0.55) 68%,
+    rgba(196, 181, 253, 0.9) 75%,
+    rgba(139, 92, 246, 0.55) 82%,
+    transparent 100%
+  );
+  animation: poa-wave 2.2s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

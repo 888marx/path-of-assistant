@@ -1354,6 +1354,24 @@ async def import_local_pob2_xml(file_path: str | None = None, prefer_skill: str 
     return parsed
 
 
+async def import_character_build(xml_text: str, character_name: str, prefer_skill: str = "") -> dict[str, Any]:
+    """Parse a build PoB2 imported from a GGG API character (``poe_account``) into the app schema.
+
+    The XML comes from ``pob_engine.import_character`` — PoB2's own importer, already calculated.
+    The character name keys the build environment, so re-syncing the same character updates the
+    session that holds it instead of starting a new one.
+    """
+    source = f"poe2-character://{character_name}"
+    xml_text, parsed = await asyncio.to_thread(_parse_import, xml_text, source, prefer_skill)
+    parsed["url"] = source
+    parsed["title"] = character_name
+    parsed["name"] = character_name
+    parsed["pob_character"] = character_name
+    parsed["pob_xml_path"] = cache_build_xml(xml_text)
+    await _enrich_pob_icons(parsed)
+    return parsed
+
+
 # Longest a local equip waits for the wiki icon of the new item before going on without it
 LOCAL_CHANGE_ICON_TIMEOUT_S = 4.0
 # Session-build keys that are not derived from the XML and survive a local change

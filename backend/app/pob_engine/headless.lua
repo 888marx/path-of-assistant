@@ -1982,3 +1982,133 @@ do
 	end
 end
 -- <<< END passive respec --------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
+-- Character import from the user's Path of Exile account (the same GGG OAuth login the PoB2
+-- client uses: https://www.pathofexile.com/oauth/authorize?client_id=pob&... then
+-- https://api.pathofexile.com/character/poe2). The account and the character JSON are handled
+-- by the backend (app/poe_account.py); this op only turns the character JSON into the loaded
+-- build, using PoB2's own importer so items, gems, supports, runes, charms, jewels and the
+-- passive tree (with weapon sets and mastery effects) import exactly as in the PoB2 client.
+-- ---------------------------------------------------------------------------
+
+-- PoB2's character importer lives in Classes/ImportTab.lua. Its methods are on the class but
+-- its helpers (slotMap, rarityMap, canBuildModLinesFromIds, ...) are file-local, and the
+-- methods expect the GUI ImportTab instance. Load the file in a scope where the appendage
+-- below can hand those helpers out, and call the import methods on a stub instance whose
+-- `build` is the real loaded build and whose `controls` are the import flags the GUI would set.
+local function poa_load_character_importer()
+	local path = "Classes/ImportTab.lua"
+	local f, openErr = io.open(path, "rb")
+	if not f then return nil, "cannot open " .. path .. ": " .. tostring(openErr) end
+	local src = f:read("*a")
+	f:close()
+	src = src:gsub("^\239\187\191", "")
+	local chunk, loadErr = loadstring(src .. [[
+return ImportTabClass
+]], "@ImportTabCapture")
+	if not chunk then return nil, loadErr end
+	local ok, api = pcall(chunk)
+	if not ok or type(api) ~= "table" then return nil, api end
+	return api
+end
+
+-- The importer's few GUI-only references get inert stand-ins when the headless build has none;
+-- everything else runs through PoB2's own code.
+local function poa_guard_import_controls(build)
+	local configTab = build.configTab
+	if configTab then
+		configTab.varControls = configTab.varControls or { }
+		if configTab.varControls["resistancePenalty"] == nil then
+			configTab.varControls["resistancePenalty"] = { SetSel = function() end }
+		end
+	end
+	local treeTab = build.treeTab
+	if treeTab then
+		treeTab.controls = treeTab.controls or { }
+		if treeTab.controls.versionSelect == nil then
+			treeTab.controls.versionSelect = { }
+		end
+	end
+	local skillsTab = build.skillsTab
+	if skillsTab then
+		skillsTab.controls = skillsTab.controls or { }
+		if skillsTab.controls.groupList == nil then
+			skillsTab.controls.groupList = { selIndex = nil, selValue = nil }
+		end
+	end
+	build.controls = build.controls or { }
+	if build.controls.characterLevel == nil then
+		build.controls.characterLevel = { SetText = function() end }
+	end
+end
+
+function poa_import_character(jsonText)
+	local build = currentBuild()
+	if not build or not build.calcsTab then
+		return json.encode({ ok = false, error = "No build loaded; import the character into a build first." })
+	end
+	local ok, decoded = pcall(json.decode, jsonText)
+	if not ok or type(decoded) ~= "table" or type(decoded.character) ~= "table" then
+		return json.encode({ ok = false, error = "Character JSON could not be read: " .. tostring(ok and "missing 'character'" or decoded) })
+	end
+	local charData = decoded.character
+	local api, apiErr = poa_load_character_importer()
+	if not api then
+		return json.encode({ ok = false, error = "PoB2 character importer unavailable: " .. tostring(apiErr) })
+	end
+
+	poa_guard_import_controls(build)
+
+	-- Popups and the window title need a window: silence them for this import, then restore.
+	local savedPopup, savedTitle = main and main.OpenMessagePopup, main and main.SetWindowTitleSubtext
+	if main then
+		main.OpenMessagePopup = function() end
+		main.SetWindowTitleSubtext = function() end
+	end
+
+	-- The stub stands in for the GUI ImportTab instance: its own fields are the import flags and
+	-- the loaded build, and every method (ImportItem, BuildModLinesFromIds, ...) comes from the
+	-- real ImportTabClass through the metatable, exactly as the GUI instance finds them.
+	local stub = setmetatable({
+		build = build,
+		charImportStatus = "",
+		lastCharList = { },
+		controls = {
+			charImportItemsIgnoreWeaponSwap = { state = false },
+			charImportTreeClearJewels = { state = true },
+			charImportItemsClearItems = { state = true },
+			charImportItemsClearSkills = { state = true },
+		},
+	}, { __index = api })
+
+	local ok, err = pcall(function()
+		stub:ImportQuestRewardConfig((charData.passives or {}).quest_stats or { })
+		stub:ImportPassiveTreeAndJewels(charData)
+		stub:ImportItemsAndSkills(charData)
+	end)
+	if main then
+		main.OpenMessagePopup, main.SetWindowTitleSubtext = savedPopup, savedTitle
+	end
+	if not ok then
+		return json.encode({ ok = false, error = tostring(err) })
+	end
+
+	-- Save the imported build and reload it from scratch so the stats are the fresh calculation
+	local saved = json.decode(poa_save_xml())
+	if not saved or not saved.ok then
+		return json.encode({ ok = false, error = "Imported build could not be saved: " .. tostring(saved and saved.error) })
+	end
+	local reloaded = json.decode(poa_load_build(saved.xml))
+	if not reloaded or not reloaded.ok then
+		return json.encode({ ok = true, xml = saved.xml, warning = "Imported but PoB2 could not recalculate: " .. tostring(reloaded and reloaded.error) })
+	end
+	return json.encode({
+		ok = true,
+		xml = saved.xml,
+		stats = reloaded.stats,
+		character = {
+			name = charData.name, class = charData.class, level = charData.level, league = charData.league,
+		},
+	})
+end

@@ -8,6 +8,7 @@ import functools
 import itertools
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -62,12 +63,14 @@ from app.passive_respec import MAX_POINTS, passive_respec, remember_for_chat
 from app.mobalytics_parser import MobalyticsBlockedError, fetch_and_parse_mobalytics_build
 from app.overlay_state import overlay_hub
 from app.passive_tree import get_passive_tree
+from app.poe_account import character_response_hash, poe_account
 from app.pob_engine import installed_pob2_stamp, pob_engine
 from app.pob_parser import (
     POB_SLOT_MAP,
     cache_build_xml,
     encode_pob_xml,
     find_local_pob2_builds,
+    import_character_build,
     import_local_pob2_xml,
     import_pob2_build,
     main_skill_of,
@@ -178,14 +181,21 @@ async def lifespan(_app: FastAPI):
     apply_saved_cli_choices()
     clear_restart_flag()
     overlay_hub.poll_client_log()
+    # Adopt the installed PoB2's sign-in when it has one, so characters sync without a second login
+    try:
+        poe_account.bootstrap()
+    except Exception:
+        logger.debug("PoB2 token adoption failed", exc_info=True)
     poll_task = asyncio.create_task(_client_log_poll_loop())
     pob_watch_task = asyncio.create_task(_pob_builds_watch_loop())
+    char_watch_task = asyncio.create_task(_poe_characters_watch_loop())
     try:
         yield
     finally:
         poll_task.cancel()
         pob_watch_task.cancel()
-        for task in (poll_task, pob_watch_task):
+        char_watch_task.cancel()
+        for task in (poll_task, pob_watch_task, char_watch_task):
             try:
                 await task
             except asyncio.CancelledError:
@@ -1001,18 +1011,14 @@ def _synced_title(title: str, old_env_title: str, env_title: str) -> str:
     return f"{env_title} — {match[2]}"
 
 
-async def _sync_local_pob_build(
-    file_path: str | None = None, session_id: str | None = None
-) -> dict[str, Any]:
-    open_session = (
-        session_store.get_session(session_id, include_messages=False, include_build=True)
-        if session_id
-        else None
-    )
-    build = await import_local_pob2_xml(
-        file_path=file_path, prefer_skill=main_skill_of((open_session or {}).get("loaded_build"))
-    )
+async def _finish_synced_build(build: dict[str, Any], session_id: str | None) -> dict[str, Any]:
+    """Store a freshly imported build in the session it belongs to, or open one for it.
 
+    Both syncs end here — the local PoB2 save watcher and the account character sync — with the
+    build already parsed and snapshotted. The open session is updated in place (chat history
+    kept) when it belongs to this build or character; otherwise the newest session already on
+    this build is reopened, or a new one is created.
+    """
     _keep_known_icons(build, session_id)
     mem = _character_memory_from_build(build)
 
@@ -1068,6 +1074,154 @@ async def _sync_local_pob_build(
     return {**build, "session": updated_session, "replaced_local_changes": replaced_local_changes}
 
 
+async def _sync_local_pob_build(
+    file_path: str | None = None, session_id: str | None = None
+) -> dict[str, Any]:
+    """Import a local PoB2 save (the watcher's or the user's pick) into the app."""
+    open_session = (
+        session_store.get_session(session_id, include_messages=False, include_build=True)
+        if session_id
+        else None
+    )
+    build = await import_local_pob2_xml(
+        file_path=file_path, prefer_skill=main_skill_of((open_session or {}).get("loaded_build"))
+    )
+    return await _finish_synced_build(build, session_id)
+
+
+# --- Path of Exile account characters -----------------------------------------
+
+_POE_CHARACTER_STATE_FILE = Path(__file__).resolve().parents[1] / "data" / "poe_characters_state.json"
+_POE_CHARACTER_ENV_PREFIX = "poe2-character://"
+
+
+def _empty_character_build_xml(character: dict[str, Any]) -> str:
+    """A bare PoB2 build for the character's class, for when no build is open to import into."""
+    cls = str(character.get("class") or "")
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<PathOfBuilding2><Build level="1" className="{cls}" ascendClassName="None" '
+        'targetVersion="0_1" mainSocketGroup="1"/><Items/><Skills/><Tree/><Config/></PathOfBuilding2>'
+    )
+
+
+async def _sync_poe_character(name: str, session_id: str | None = None) -> dict[str, Any]:
+    """Fetch one character from the user's PoE account and import it with PoB2's own importer.
+
+    The import runs into the build the open session holds — like PoB2, which imports into the
+    build the user has open — or into a fresh build of the character's class when none is open.
+    The result replaces the items, skills, tree and jewels of that build and the session is
+    updated in place, exactly as a local PoB2 save sync does.
+    """
+    response = await asyncio.to_thread(poe_account.fetch_character, name)
+    char = response.get("character") or {}
+    open_session = (
+        session_store.get_session(session_id, include_messages=False, include_build=True)
+        if session_id
+        else None
+    )
+    loaded = (open_session or {}).get("loaded_build")
+    base_xml = await asyncio.to_thread(read_build_xml, loaded) if loaded else ""
+    if not base_xml:
+        base_xml = _empty_character_build_xml(char)
+    result = await asyncio.to_thread(pob_engine.import_character, base_xml, response)
+    if not result or not result.get("ok"):
+        raise ValueError(
+            (result or {}).get("error") or "PoB2 could not import this character; is the install up to date?"
+        )
+    build = await import_character_build(result["xml"], name, main_skill_of(loaded))
+    synced = await _finish_synced_build(build, session_id)
+    overlay_hub.publish(
+        "poe_character_synced",
+        {
+            "session_id": (synced.get("session") or {}).get("id"),
+            "title": synced.get("title"),
+            "character": name,
+        },
+    )
+    return synced
+
+
+def _poe_character_state_load() -> dict[str, Any]:
+    try:
+        return json.loads(_POE_CHARACTER_STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"characters": {}}
+
+
+def _poe_character_state_save(state: dict[str, Any]) -> None:
+    _POE_CHARACTER_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _POE_CHARACTER_STATE_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    os.replace(tmp, _POE_CHARACTER_STATE_FILE)
+
+
+def _preferred_account_character(characters: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The character the first account sync imports: the one Client.txt plays, else the highest level."""
+    if not characters:
+        return None
+    wanted = str(overlay_hub.client_log.state.character_name or "").strip().lower()
+    if wanted:
+        for c in characters:
+            if str(c.get("name") or "").strip().lower() == wanted:
+                return c
+    return max(characters, key=lambda c: int(c.get("level") or 0))
+
+
+async def _poe_characters_watch_loop() -> None:
+    """Keep the assistant's builds in step with the account's characters.
+
+    Every minute (``POE_ACCOUNT_SYNC_INTERVAL``) the character list is read; a character whose
+    API data changed since the last sync is imported into its session build and published to the
+    overlay. On the first sync the strongest character is imported and the others are only
+    tracked, so a fresh sign-in does not open a session per character.
+    """
+    interval = max(15.0, float(os.environ.get("POE_ACCOUNT_SYNC_INTERVAL") or 60.0))
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            if not poe_account.status()["logged_in"]:
+                # A login lost since the last run can come back without the user: when Path of
+                # Building saved newer tokens (they signed in there again), re-adopt those.
+                await asyncio.to_thread(poe_account.rebootstrap)
+                continue
+            # Stay signed in: refresh the token before it can expire, so syncs never wait on a 401.
+            await asyncio.to_thread(poe_account.keep_alive)
+            characters = await asyncio.to_thread(poe_account.characters)
+            if not characters:
+                continue
+            state = _poe_character_state_load()
+            known = state.setdefault("characters", {})
+            first_sync = not any(
+                str(s.get("env_key") or "").startswith(_POE_CHARACTER_ENV_PREFIX)
+                for s in session_store.list_sessions()
+            ) and not known
+            preferred = _preferred_account_character(characters) if first_sync else None
+            for c in characters:
+                name = str(c.get("name") or "")
+                if not name:
+                    continue
+                response = await asyncio.to_thread(poe_account.fetch_character, name)
+                digest = character_response_hash(response)
+                if known.get(name, {}).get("hash") == digest:
+                    continue
+                if first_sync and (preferred or {}).get("name") != name:
+                    # Track it without importing: a fresh sign-in syncs one character, not all.
+                    known[name] = {"hash": digest, "imported": False, "tracked_at": time.time()}
+                    continue
+                try:
+                    await _sync_poe_character(name, session_id=None)
+                    known[name] = {"hash": digest, "imported": True, "synced_at": time.time()}
+                    logger.info("Auto-synced account character: %s", name)
+                except Exception:
+                    logger.debug("Account character sync failed for %s", name, exc_info=True)
+            _poe_character_state_save(state)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.debug("PoE account character watch iteration failed", exc_info=True)
+
+
 @app.post("/api/pob/sync-local")
 async def sync_local_pob_endpoint(req: SyncLocalPoBRequest):
     try:
@@ -1101,6 +1255,66 @@ async def import_pob_endpoint(req: ImportPoBRequest):
         loaded_build=build,
     )
     return {**build, "session": created_session}
+
+
+# --- Path of Exile account: sign in, list characters, import one ----------------
+
+
+class PoeCharacterImportRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    session_id: str | None = None
+
+
+@app.get("/api/poe/account")
+async def poe_account_status_endpoint():
+    """Whether a Path of Exile account is signed in, and whether its tokens came from PoB2."""
+    return poe_account.status()
+
+
+@app.post("/api/poe/login/start")
+async def poe_login_start_endpoint():
+    """Start the GGG sign-in Path of Building uses (same client, PKCE) and return the URL to open."""
+    url = await asyncio.to_thread(poe_account.start_login)
+    try:
+        webbrowser.open(url)  # like PoB2, open the browser for the user; harmless when it cannot
+    except Exception:
+        pass
+    return {"authorize_url": url, "expires_in_s": 300}
+
+
+@app.post("/api/poe/logout")
+async def poe_logout_endpoint():
+    """Forget the signed-in account (the tokens file is removed; PoB2's own login is untouched)."""
+    await asyncio.to_thread(poe_account.logout)
+    return {"ok": True, "logged_in": False}
+
+
+@app.get("/api/poe/characters")
+async def poe_characters_endpoint():
+    """The account's PoE 2 characters, as api.pathofexile.com lists them."""
+    try:
+        characters = await asyncio.to_thread(poe_account.characters)
+    except RuntimeError as exc:
+        if "signed in" in str(exc):
+            raise HTTPException(status_code=401, detail=str(exc))
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"characters": characters}
+
+
+@app.post("/api/poe/characters/import")
+async def poe_character_import_endpoint(req: PoeCharacterImportRequest):
+    """Import one account character into its build environment with PoB2's own importer."""
+    try:
+        return await _sync_poe_character(req.name, req.session_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        if "signed in" in str(exc):
+            raise HTTPException(status_code=401, detail=str(exc))
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception:
+        logger.exception("Account character import failed")
+        raise HTTPException(status_code=500, detail="Could not import this character.")
 
 
 @app.get("/api/pob/export")

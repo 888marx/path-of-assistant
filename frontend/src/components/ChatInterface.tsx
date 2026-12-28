@@ -603,7 +603,8 @@ export default function ChatInterface() {
           setClientLog(msg.payload as ClientLogState);
           return;
         }
-        if (msg.type === "pob_build_synced") {
+        if (msg.type === "pob_build_synced" || msg.type === "poe_character_synced") {
+          // A local PoB2 save changed or an account character was imported: reload what it touched
           const syncedSid = msg.payload?.session_id;
           listSessions().then(setSessions).catch(() => {});
           if (
@@ -1636,13 +1637,13 @@ export default function ChatInterface() {
                       const { code } = await exportPoB2Code(activeSessionId);
                       await navigator.clipboard.writeText(code);
                       setPobCopied(true);
-                      window.setTimeout(() => setPobCopied(false), 2000);
+                      window.setTimeout(() => setPobCopied(false), 3000);
                     } catch (err) {
-                      setMobaError(err instanceof Error ? err.message : "Could not copy PoB2 share code.");
+                      setMobaError(err instanceof Error ? err.message : "Could not copy the build share code.");
                     }
                   }}
                   className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-[#4a2225] bg-[#190e10] px-2.5 py-1.5 text-xs font-medium text-[#f3dca4] transition hover:border-[#dfba78]"
-                  title="Copy current build as a PoB2 / Solved Exile share code"
+                  title={t("nav.send_solvedexile_tip")}
                 >
                   {pobCopied ? (
                     <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -1650,7 +1651,7 @@ export default function ChatInterface() {
                     <Copy className="h-3.5 w-3.5 text-[#dfba78]" />
                   )}
                   <span className="hidden [@container(min-width:960px)]:inline">
-                    {pobCopied ? "Copied!" : "Copy PoB2 Code"}
+                    {pobCopied ? t("nav.pob_code_copied") : t("nav.send_solvedexile")}
                   </span>
                 </button>
               )}

@@ -249,6 +249,9 @@ def main() -> int:
                 _reply(json.loads(lua.call("poa_try_mods", arg)))
             elif op == "trade_weights":
                 _reply(json.loads(lua.call("poa_trade_weights", json.dumps(req.get("params") or {}))))
+            elif op == "import_character":
+                # The character JSON as api.pathofexile.com returns it: {"character": {...}}
+                _reply(json.loads(lua.call("poa_import_character", json.dumps(req.get("character") or {}))))
             elif op in _TREE_FUNCTIONS:
                 arg = json.dumps({k: v for k, v in req.items() if k != "op"})
                 _reply(json.loads(lua.call(_TREE_FUNCTIONS[op], arg)))

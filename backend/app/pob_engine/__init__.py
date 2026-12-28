@@ -50,6 +50,9 @@ TRADE_WEIGHTS_BUDGET_S = 25.0
 TRADE_WEIGHTS_TIMEOUT_S = 45.0
 # Describes the passive tree around the build / recalculates one changed tree from scratch
 TREE_TIMEOUT_S = 30.0
+# A character import re-imports every item, gem, rune, charm, jewel and the passive tree and then
+# recalculates the whole build twice (import, then a fresh load of the saved XML)
+IMPORT_TIMEOUT_S = 120.0
 # After PoB2 fails to start (e.g. a PoB2 update changed its internals) stop retrying for a while,
 # so every in-game Ctrl+C does not wait on a doomed boot.
 FAILURE_BACKOFF_S = 600.0
@@ -345,7 +348,7 @@ class PobEngine:
         worker is retried once and then pauses the engine.
         """
         key = hashlib.sha1(build_xml.encode("utf-8")).hexdigest()
-        changes_build = payload.get("op") in ("equip", "damage_skill")
+        changes_build = payload.get("op") in ("equip", "damage_skill", "import_character")
         changes_and_restores = payload.get("op") == "tree_apply"
         with self._lock:
             for attempt in range(2):
@@ -625,6 +628,23 @@ class PobEngine:
             return None
         result = self._run_item_op(build_xml, {"op": "without_barrage"}, COMPARE_TIMEOUT_S, "calculate without Barrage for")
         return result if result and isinstance(result.get("dps"), (int, float)) else None
+
+    def import_character(self, build_xml: str, character: dict[str, Any]) -> dict[str, Any] | None:
+        """Import one character from the user's Path of Exile account into ``build_xml``.
+
+        ``character`` is exactly what ``https://api.pathofexile.com/character/poe2/<name>`` returns
+        (``{"character": {...}}``); the import runs PoB2's own Classes/ImportTab.lua code headlessly
+        (see ``poa_import_character`` in headless.lua), so items, gems, runes, charms, jewels, the
+        passive tree and mastery effects import exactly as in the PoB2 client.
+
+        Returns ``{"ok", "xml", "stats", "character"}`` (the updated build and its fresh stats), or
+        None with ``last_error`` set. The stored build is never written to the user's PoB2 saves.
+        """
+        if not build_xml or not isinstance(character, dict) or not self.available():
+            return None
+        return self._run_item_op(
+            build_xml, {"op": "import_character", "character": character}, IMPORT_TIMEOUT_S, "import the character into"
+        )
 
     def shutdown(self) -> None:
         with self._lock:

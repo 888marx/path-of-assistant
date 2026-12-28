@@ -18,6 +18,7 @@ import ApiKeyForm from "./ApiKeyForm";
 import CliModelPicker from "./CliModelPicker";
 import CliUsagePanel from "./CliUsagePanel";
 import OverlaySettingsPanel from "./OverlaySettingsPanel";
+import PoeAccountPanel from "./PoeAccountPanel";
 import {
   AppSettings,
   GITHUB_REPO_URL,
@@ -447,6 +448,8 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
           )}
 
           <OverlaySettingsPanel />
+
+          <PoeAccountPanel />
 
           {error && (
             <div className="rounded border border-[#8f2929]/60 bg-[#240d0f] px-3 py-2 text-xs text-[#f2a7a7]">

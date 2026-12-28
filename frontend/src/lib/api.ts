@@ -441,6 +441,74 @@ export async function importPoB2Build(
   return res.json();
 }
 
+/** The Path of Exile account sign-in (the same GGG login Path of Building uses). */
+export interface PoeAccountStatus {
+  logged_in: boolean;
+  source: string;
+  realm: string;
+  expires_at: number;
+  adopted_from_pob2: boolean;
+  login_started: boolean;
+}
+
+/** One character row as api.pathofexile.com lists them. */
+export interface PoeCharacterSummary {
+  id?: string;
+  name: string;
+  realm?: string;
+  class?: string;
+  league?: string;
+  level?: number;
+}
+
+export async function getPoeAccountStatus(): Promise<PoeAccountStatus> {
+  const res = await fetch(`${API_BASE}/api/poe/account`);
+  if (!res.ok) throw new Error(`Failed to load the account status (${res.status})`);
+  return res.json();
+}
+
+/** Starts the GGG sign-in; the server opens the browser and this resolves with the link as fallback. */
+export async function startPoeLogin(): Promise<{ authorize_url: string; expires_in_s: number }> {
+  const res = await fetch(`${API_BASE}/api/poe/login/start`, { method: "POST" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `Error (${res.status})` }));
+    throw new Error(err.detail || `Failed to start the sign-in (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function logoutPoeAccount(): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/poe/logout`, { method: "POST" });
+  if (!res.ok) throw new Error(`Failed to log out (${res.status})`);
+}
+
+export async function getPoeCharacters(): Promise<PoeCharacterSummary[]> {
+  const res = await fetch(`${API_BASE}/api/poe/characters`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `Error (${res.status})` }));
+    throw new Error(err.detail || `Failed to list characters (${res.status})`);
+  }
+  const data = await res.json();
+  return data.characters || [];
+}
+
+/** Imports one account character into its build environment with PoB2's own importer. */
+export async function importPoeCharacter(
+  name: string,
+  sessionId?: string | null
+): Promise<MobalyticsBuild> {
+  const res = await fetch(`${API_BASE}/api/poe/characters/import`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, session_id: sessionId || null }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `Error (${res.status})` }));
+    throw new Error(err.detail || `Failed to import the character (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function exportPoB2Code(sessionId: string): Promise<{ code: string; title: string }> {
   const res = await fetch(`${API_BASE}/api/pob/export?session_id=${encodeURIComponent(sessionId)}`);
   if (!res.ok) {

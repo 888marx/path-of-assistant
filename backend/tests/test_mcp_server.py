@@ -110,7 +110,7 @@ def test_mcp_list_local_pob_builds():
     assert res["count"] == len(res["builds"])
 
 
-def test_mcp_trade_price_is_off_by_default_and_sends_nothing(monkeypatch, tmp_path):
+def test_mcp_trade_price_is_on_by_default_and_respects_disable(monkeypatch, tmp_path):
     from app.tools import trade_price
 
     async def no_network(*_a, **_k):
@@ -122,6 +122,9 @@ def test_mcp_trade_price_is_off_by_default_and_sends_nothing(monkeypatch, tmp_pa
     monkeypatch.setattr(trade_price, "load_trade_data", no_network)
     monkeypatch.setattr(trade_price, "_memory_trade_data", lambda: None)
     monkeypatch.setattr(trade_price.httpx.AsyncClient, "send", no_network)
+    assert trade_price.price_check_enabled() is True
+
+    monkeypatch.setenv(trade_price.ENABLE_ENV, "false")
     out = asyncio.run(mcp_server.poe2_trade_price(item_name="Greentusk"))
     assert out["error"] == "price_check_disabled"
     assert "TRADE_PRICE_CHECK_ENABLED=true" in out["message"]

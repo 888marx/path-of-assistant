@@ -46,6 +46,7 @@ from app.pob_engine import find_pob2_install
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = BACKEND_DIR / "data"
 TOKEN_FILE = DATA_DIR / "poe_account.json"
+CHARACTERS_CACHE_FILE = DATA_DIR / "poe_characters_cache.json"
 
 AUTHORIZE_URL = "https://www.pathofexile.com/oauth/authorize"
 TOKEN_URL = "https://www.pathofexile.com/oauth/token"
@@ -63,7 +64,10 @@ _LOGIN_TIMEOUT_S = 300.0
 # headers; these are the floor the poll loops keep to).
 _MIN_GAP_LIST_S = 5.0
 _MIN_GAP_CHARACTER_S = 2.0
-_MAX_RETRY_AFTER_S = 15.0
+_CHARACTERS_CACHE_TTL_S = 120.0
+_DEFAULT_429_COOLDOWN_S = 60.0
+_MAX_429_COOLDOWN_S = 300.0
+_MIN_429_COOLDOWN_S = 10.0
 
 # Keep-alive: the watcher refreshes the token an hour before it can expire, so the account
 # stays signed in without ever waiting on a 401 mid-sync.
@@ -313,6 +317,8 @@ class PoeAccount:
         self._client = httpx.Client(timeout=20.0)
         self._flow: LoginFlow | None = None
         self._last_call: dict[str, float] = {}
+        self._rate_limited_until: dict[str, float] = {}
+        self._characters_cache: tuple[float, list[dict[str, Any]]] | None = None
         self._refresh_failures = 0
 
     # -- status ---------------------------------------------------------------
@@ -340,6 +346,13 @@ class PoeAccount:
                 self._flow = None
             self._store.clear()
             self._refresh_failures = 0
+            self._rate_limited_until.clear()
+            self._characters_cache = None
+            try:
+                if CHARACTERS_CACHE_FILE.exists():
+                    CHARACTERS_CACHE_FILE.unlink()
+            except OSError:
+                pass
 
     # -- sign-in ----------------------------------------------------------------
 
@@ -504,6 +517,29 @@ class PoeAccount:
 
     # -- character API -------------------------------------------------------------
 
+    def is_rate_limited(self, policy: str = "character-list") -> bool:
+        return time.time() < self._rate_limited_until.get(policy, 0.0)
+
+    def _read_characters_disk_cache(self) -> list[dict[str, Any]] | None:
+        try:
+            data = json.loads(CHARACTERS_CACHE_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        chars = data.get("characters") if isinstance(data, dict) else None
+        return chars if isinstance(chars, list) else None
+
+    def _write_characters_disk_cache(self, chars: list[dict[str, Any]]) -> None:
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = CHARACTERS_CACHE_FILE.with_suffix(".json.tmp")
+            tmp.write_text(
+                json.dumps({"updated_at": time.time(), "characters": chars}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            os.replace(tmp, CHARACTERS_CACHE_FILE)
+        except OSError:
+            pass
+
     def _throttle(self, policy: str, min_gap: float) -> None:
         last = self._last_call.get(policy, 0.0)
         wait = min_gap - (time.time() - last)
@@ -512,7 +548,13 @@ class PoeAccount:
         self._last_call[policy] = time.time()
 
     def _get(self, endpoint: str, policy: str, min_gap: float) -> Any:
-        """GET from api.pathofexile.com with the account token, refreshing on 401 like PoB2 does."""
+        """GET from api.pathofexile.com with the account token, respecting 429 cooldowns."""
+        until = self._rate_limited_until.get(policy, 0.0)
+        remaining = until - time.time()
+        if remaining > 0:
+            raise RuntimeError(
+                f"The Path of Exile character API is rate-limiting; try again in {int(remaining) + 1}s."
+            )
         self._throttle(policy, min_gap)
         if not self._ensure_token():
             raise RuntimeError("Not signed in to a Path of Exile account. Sign in from the account panel.")
@@ -529,28 +571,48 @@ class PoeAccount:
             if resp.status_code == 429:
                 retry_after = resp.headers.get("Retry-After", "")
                 try:
-                    wait = min(float(retry_after), _MAX_RETRY_AFTER_S)
+                    wait = max(_MIN_429_COOLDOWN_S, min(float(retry_after), _MAX_429_COOLDOWN_S))
                 except ValueError:
-                    wait = _MAX_RETRY_AFTER_S
-                if attempt == 0 and wait > 0:
-                    time.sleep(wait)
-                    continue
-                raise RuntimeError("The Path of Exile character API is rate-limiting; try again shortly.")
+                    wait = _DEFAULT_429_COOLDOWN_S
+                self._rate_limited_until[policy] = time.time() + wait
+                raise RuntimeError(
+                    f"The Path of Exile character API is rate-limiting; try again in {int(wait)}s."
+                )
             if resp.status_code >= 400:
                 raise RuntimeError(f"The Path of Exile API answered {resp.status_code}: {resp.text[:200]}")
+            self._rate_limited_until.pop(policy, None)
             return resp.json()
         raise RuntimeError("The Path of Exile API rejected the account token.")
 
-    def characters(self) -> list[dict[str, Any]]:
-        """The account's PoE 2 characters, as the API lists them (PoB2's DownloadCharacterList)."""
-        data = self._get(CHARACTER_PATH, "character-list", _MIN_GAP_LIST_S)
+    def characters(self, force: bool = False) -> list[dict[str, Any]]:
+        """The account's PoE 2 characters, cached for 2 minutes with stale fallback on 429."""
+        if not force and self._characters_cache:
+            ts, cached = self._characters_cache
+            if (time.time() - ts) < _CHARACTERS_CACHE_TTL_S:
+                return list(cached)
+
+        try:
+            data = self._get(CHARACTER_PATH, "character-list", _MIN_GAP_LIST_S)
+        except RuntimeError:
+            if self._characters_cache:
+                return list(self._characters_cache[1])
+            disk = self._read_characters_disk_cache()
+            if disk is not None:
+                self._characters_cache = (0.0, disk)
+                return list(disk)
+            raise
+
         # The API answers {"characters": [...]} (PoB2 reads charList.characters); a bare list also fits.
         if isinstance(data, dict):
-            chars = data.get("characters")
-            return chars if isinstance(chars, list) else []
-        if isinstance(data, list):
-            return data
-        return []
+            raw_chars = data.get("characters")
+            chars = raw_chars if isinstance(raw_chars, list) else []
+        elif isinstance(data, list):
+            chars = data
+        else:
+            chars = []
+        self._characters_cache = (time.time(), chars)
+        self._write_characters_disk_cache(chars)
+        return list(chars)
 
     def fetch_character(self, name: str) -> dict[str, Any]:
         """One character's full data (PoB2's DownloadCharacter): ``{"character": {...}}``."""

@@ -65,14 +65,14 @@ export default function CharacterSwitcher({
   const [error, setError] = useState<string | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
 
-  const fetchAccountData = useCallback(async () => {
+  const fetchAccountData = useCallback(async (forceRefresh = false) => {
     setLoadingAccount(true);
     setError(null);
     try {
       const status = await getPoeAccountStatus();
       setAccountStatus(status);
       if (status.logged_in) {
-        const list = await getPoeCharacters();
+        const list = await getPoeCharacters(forceRefresh);
         setCharacters(list);
       } else {
         setCharacters(null);
@@ -86,7 +86,7 @@ export default function CharacterSwitcher({
 
   useEffect(() => {
     if (!open) return;
-    void fetchAccountData();
+    void fetchAccountData(false);
   }, [open, fetchAccountData]);
 
   useEffect(() => {
@@ -252,7 +252,7 @@ export default function CharacterSwitcher({
               {accountStatus?.logged_in && (
                 <button
                   type="button"
-                  onClick={() => void fetchAccountData()}
+                  onClick={() => void fetchAccountData(true)}
                   disabled={loadingAccount}
                   className="rounded p-0.5 text-[#82818c] hover:bg-[#1e1e28] hover:text-[#c4b5fd] disabled:opacity-40"
                   title="Refresh characters"

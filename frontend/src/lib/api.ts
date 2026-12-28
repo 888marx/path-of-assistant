@@ -491,8 +491,9 @@ export async function logoutPoeAccount(): Promise<void> {
   if (!res.ok) throw new Error(`Failed to log out (${res.status})`);
 }
 
-export async function getPoeCharacters(): Promise<PoeCharacterSummary[]> {
-  const res = await fetch(`${API_BASE}/api/poe/characters`);
+export async function getPoeCharacters(refresh = false): Promise<PoeCharacterSummary[]> {
+  const qs = refresh ? "?refresh=true" : "";
+  const res = await fetch(`${API_BASE}/api/poe/characters${qs}`);
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: `Error (${res.status})` }));
     throw new Error(err.detail || `Failed to list characters (${res.status})`);

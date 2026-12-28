@@ -1293,7 +1293,7 @@ async def _poe_characters_watch_loop() -> None:
     overlay. On the first sync the strongest character is imported and the others are only
     tracked, so a fresh sign-in does not open a session per character.
     """
-    interval = max(15.0, float(os.environ.get("POE_ACCOUNT_SYNC_INTERVAL") or 60.0))
+    interval = max(30.0, float(os.environ.get("POE_ACCOUNT_SYNC_INTERVAL") or 300.0))
     while True:
         await asyncio.sleep(interval)
         try:
@@ -1302,10 +1302,12 @@ async def _poe_characters_watch_loop() -> None:
                 # Building saved newer tokens (they signed in there again), re-adopt those.
                 await asyncio.to_thread(poe_account.rebootstrap)
                 continue
+            if poe_account.is_rate_limited("character-list") or poe_account.is_rate_limited("character-fetch"):
+                continue
             # Stay signed in: refresh the token before it can expire, so syncs never wait on a 401.
             await asyncio.to_thread(poe_account.keep_alive)
-            characters = await asyncio.to_thread(poe_account.characters)
-            if not characters:
+            characters = await asyncio.to_thread(poe_account.characters, True)
+            if not characters or poe_account.is_rate_limited("character-list"):
                 continue
             state = _poe_character_state_load()
             known = state.setdefault("characters", {})
@@ -1407,10 +1409,10 @@ async def poe_logout_endpoint():
 
 
 @app.get("/api/poe/characters")
-async def poe_characters_endpoint():
-    """The account's PoE 2 characters, as api.pathofexile.com lists them."""
+async def poe_characters_endpoint(refresh: bool = Query(default=False)):
+    """The account's PoE 2 characters, as api.pathofexile.com lists them (cached 2 min)."""
     try:
-        characters = await asyncio.to_thread(poe_account.characters)
+        characters = await asyncio.to_thread(poe_account.characters, refresh)
     except RuntimeError as exc:
         if "signed in" in str(exc):
             raise HTTPException(status_code=401, detail=str(exc))

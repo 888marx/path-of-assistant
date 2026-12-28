@@ -23,6 +23,7 @@ backend/data/sessions.db-*
 # PoE account tokens & character-sync state — personal login data, wherever a run puts them
 poe_account.json*
 poe_characters_state.json*
+poe_characters_cache.json*
 backend/data/tmp_uploads/
 backend/data/*.log
 backend/data/overlay_positions.json

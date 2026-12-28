@@ -49,7 +49,7 @@ APP_VERSION = "1.12.0"
 # Shape required by GGG's developer docs: {name}/{version} (contact: {contact}).
 HEADERS = {
     "User-Agent": (
-        f"PathOfAssistant/{APP_VERSION} (contact: https://github.com/ariftahab/path-of-assistant/issues)"
+        f"PathOfAssistant/{APP_VERSION} (contact: https://github.com/888marx/path-of-assistant/issues)"
     ),
     "Accept": "application/json",
 }

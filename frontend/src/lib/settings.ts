@@ -110,8 +110,7 @@ export async function getCliQuota(cli: string): Promise<CliQuota> {
   return res.json();
 }
 
-export const GITHUB_REPO_URL = "https://github.com/ariftahab/path-of-assistant";
-export const SUPPORT_URL = "https://buymeacoffee.com/ariftahab";
+export const GITHUB_REPO_URL = "https://github.com/888marx/path-of-assistant";
 
 export interface UpdateStatus {
   state: "idle" | "checking" | "up_to_date" | "update_available" | "restart_pending" | "error";

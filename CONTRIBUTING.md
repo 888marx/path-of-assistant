@@ -12,7 +12,7 @@ Thanks for your interest in contributing to **Path of Assistant**! Bug fixes, Po
 
 1. Fork and clone the repository:
    ```bash
-   git clone https://github.com/ariftahab/path-of-assistant.git
+   git clone https://github.com/888marx/path-of-assistant.git
    cd path-of-assistant
    ```
 

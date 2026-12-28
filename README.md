@@ -8,13 +8,12 @@
 100% ToS-safe · Zero paid LLM API keys · Powered by 9 local AI CLIs + deterministic PoE 2 engines.
 
 <p>
-  <a href="https://github.com/ariftahab/path-of-assistant/releases/latest"><img src="https://img.shields.io/github/v/release/ariftahab/path-of-assistant?style=flat-square&color=9a2c2c&labelColor=161113&label=release" alt="Latest release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/ariftahab/path-of-assistant?style=flat-square&color=5c1d23&labelColor=161113" alt="MIT License" /></a>
-  <a href="https://buymeacoffee.com/ariftahab"><img src="https://img.shields.io/badge/support-%E2%99%A5-c4272c?style=flat-square&labelColor=161113" alt="Support Path of Assistant" /></a>
+  <a href="https://github.com/888marx/path-of-assistant/releases/latest"><img src="https://img.shields.io/github/v/release/888marx/path-of-assistant?style=flat-square&color=9a2c2c&labelColor=161113&label=release" alt="Latest release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/888marx/path-of-assistant?style=flat-square&color=5c1d23&labelColor=161113" alt="MIT License" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe"><img src="https://img.shields.io/badge/Windows-Setup.exe-9a2c2c?style=for-the-badge&logo=windows&logoColor=white&labelColor=161113" alt="Download for Windows" /></a>
+  <a href="https://github.com/888marx/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe"><img src="https://img.shields.io/badge/Windows-Setup.exe-9a2c2c?style=for-the-badge&logo=windows&logoColor=white&labelColor=161113" alt="Download for Windows" /></a>
   &nbsp;
   <a href="#macos"><img src="https://img.shields.io/badge/macOS-One--Line_Install-5c1d23?style=for-the-badge&logo=apple&logoColor=white&labelColor=161113" alt="Download for macOS" /></a>
   &nbsp;
@@ -22,13 +21,7 @@
 </p>
 
 <p>
-  <a href="https://pathofassistant.ariftahab.dev/">Website</a>
-  &nbsp;·&nbsp;
-  <a href="https://pathofassistant.ariftahab.dev/#workspace">Videos</a>
-  &nbsp;·&nbsp;
-  <a href="https://pathofassistant.ariftahab.dev/dps-calculator/">Weapon DPS Calculator</a>
-  &nbsp;·&nbsp;
-  <a href="https://pathofassistant.ariftahab.dev/pob2-ai/">How It Uses PoB2</a>
+  <a href="SETUP.md">Setup Guide</a>
   &nbsp;·&nbsp;
   <a href="mcp-setup.md">MCP Server</a>
   &nbsp;·&nbsp;
@@ -37,9 +30,7 @@
 
 <br />
 
-<a href="https://pathofassistant.ariftahab.dev/#workspace">
-  <img src="docs/assets/screen-equipment.png" alt="Path of Assistant workspace showing Equipment Paperdoll with rune sockets, 3-card PoB2 summary, and AI build chat" width="920" />
-</a>
+<img src="assets/screenshot.jpg" alt="Path of Assistant workspace showing Equipment Paperdoll, PoB2 summary, and AI build chat" width="920" />
 
 <sub><em>Equipment Paperdoll with visual rune sockets, live 3-card PoB2 summary (Offence / Defence / Resistances with Act penalties), and grounded AI build chat.</em></sub>
 
@@ -51,25 +42,25 @@
 
 | Platform | Recommended | Archive | Headless PoB2 Engine |
 | :--- | :--- | :--- | :--- |
-| **Windows 10/11** | **[⬇ `PathOfAssistant-Setup.exe`](https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe)** *(1-click)* | [`PathOfAssistant-win.zip`](https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-win.zip) | Built-in (`lua51.dll`) |
-| **macOS** | **[One-line install](#macos)** *(creates `.app`)* | [`PathOfAssistant-macos.tar.gz`](https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-macos.tar.gz) | Optional: `brew install luajit` |
-| **Linux** | **[One-line install](#linux)** *(no `sudo`)* | [`PathOfAssistant-linux.tar.gz`](https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-linux.tar.gz) | Optional: `libluajit-5.1` |
+| **Windows 10/11** | **[⬇ `PathOfAssistant-Setup.exe`](https://github.com/888marx/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe)** *(1-click)* | [`PathOfAssistant-win.zip`](https://github.com/888marx/path-of-assistant/releases/latest/download/PathOfAssistant-win.zip) | Built-in (`lua51.dll`) |
+| **macOS** | **[One-line install](#macos)** *(creates `.app`)* | [`PathOfAssistant-macos.tar.gz`](https://github.com/888marx/path-of-assistant/releases/latest/download/PathOfAssistant-macos.tar.gz) | Optional: `brew install luajit` |
+| **Linux** | **[One-line install](#linux)** *(no `sudo`)* | [`PathOfAssistant-linux.tar.gz`](https://github.com/888marx/path-of-assistant/releases/latest/download/PathOfAssistant-linux.tar.gz) | Optional: `libluajit-5.1` |
 
 ### Windows
 
 <sub>No terminal, Git, Node.js, admin rights, or paid API keys required.</sub>
 
-1. **Download and double-click [`PathOfAssistant-Setup.exe`](https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe).**
+1. **Download and double-click [`PathOfAssistant-Setup.exe`](https://github.com/888marx/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe).**
    *(Unsigned open-source app — if Windows SmartScreen shows **"Windows protected your PC"**, click **More info → Run anyway**.)*
 2. **Choose the AI** when Setup asks: press Enter for the free Antigravity (Setup installs it) and **sign in with your free Google account** in the browser, or pick your own Codex, OpenCode or Claude Code. Setup also installs Python if it is missing.
-3. **Done.** Launches automatically, adds a Desktop shortcut, and updates inside the app (**Settings → Update**).
+3. **Done.** Launches automatically and adds a Desktop shortcut.
 
 ### macOS
 
 <sub>No Node.js, Git, or <code>sudo</code> required (Python 3.11+). Installs to <code>~/Library/Application Support/PathOfAssistant</code> and creates <code>~/Applications/Path of Assistant.app</code> (Spotlight / Finder / Dock). Safe to re-run — never overwrites <code>backend/.env</code> or <code>backend/data/</code>.</sub>
 
 ```bash
-curl -fsSL https://github.com/ariftahab/path-of-assistant/releases/latest/download/install-macos.sh | bash
+curl -fsSL https://github.com/888marx/path-of-assistant/releases/latest/download/install-macos.sh | bash
 ```
 
 <sub>The native <a href="https://github.com/stevep51/PathOfBuilding-PoE2-MacOS">Path of Building (PoE2).app</a> is found in your Applications folder. If item ratings say LuaJIT is missing, run <code>brew install luajit</code> for headless PoB2 Item Ratings, Upgrades &amp; exact character DPS swaps.</sub>
@@ -79,7 +70,7 @@ curl -fsSL https://github.com/ariftahab/path-of-assistant/releases/latest/downlo
 <sub>No Node.js, Git, or <code>sudo</code> required (Python 3.11+). Installs to <code>~/.local/share/PathOfAssistant</code> and adds an Applications menu entry. Safe to re-run — never overwrites <code>backend/.env</code> or <code>backend/data/</code>.</sub>
 
 ```bash
-curl -fsSL https://github.com/ariftahab/path-of-assistant/releases/latest/download/install-linux.sh | bash
+curl -fsSL https://github.com/888marx/path-of-assistant/releases/latest/download/install-linux.sh | bash
 ```
 
 <details>
@@ -105,49 +96,6 @@ Open this repository in **Antigravity**, **Claude Code**, **OpenAI Codex**, **Cu
 Or follow [`SETUP.md`](SETUP.md) manually (Windows, macOS, Linux) or [`mcp-setup.md`](mcp-setup.md) for standalone MCP Server mode.
 
 </details>
-
----
-
-## See It in Action
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <a href="https://pathofassistant.ariftahab.dev/#workspace">
-        <img src="docs/assets/videos/stash.jpg" alt="Video: a stash screenshot, read by its icons" width="100%" />
-      </a>
-      <br />
-      <strong><a href="https://pathofassistant.ariftahab.dev/#workspace">▶ It Knows Your Stash</a></strong><br />
-      <sub>Drop in one screenshot and ask what is worth using. Watch on the website.</sub>
-    </td>
-    <td width="50%" align="center">
-      <a href="https://pathofassistant.ariftahab.dev/#workspace">
-        <img src="docs/assets/videos/passive-points.jpg" alt="Video: where to spend your next 5 passive points" width="100%" />
-      </a>
-      <br />
-      <strong><a href="https://pathofassistant.ariftahab.dev/#workspace">▶ Spend Your Next Passive Points</a></strong><br />
-      <sub>PoB2 tries the passives on your build. Here, 5 points add 24% DPS. Watch on the website.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/screen-skills.png" alt="Skills and Support Gems Grid" width="100%" />
-      <br />
-      <strong>Skills &amp; Support Gems Grid</strong><br />
-      <sub>Drag any skill, support gem, item, or passive straight into chat.</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/screen-tree.png" alt="Interactive Passive Skill Tree" width="100%" />
-      <br />
-      <strong>Interactive Passive Tree</strong><br />
-      <sub>Pan/zoom canvas with exact BFS shortest-path point cost &amp; summed route stats.</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <sub>Need help installing on Windows? <a href="https://pathofassistant.ariftahab.dev/#setup">▶ Watch the 20-second install guide</a>.</sub>
-</p>
 
 ---
 
@@ -185,18 +133,6 @@ Or follow [`SETUP.md`](SETUP.md) manually (Windows, macOS, Linux) or [`mcp-setup
     </td>
   </tr>
 </table>
-
-<p align="center">
-  <a href="https://glama.ai/mcp/servers/ariftahab/path-of-assistant">
-    <img src="https://glama.ai/mcp/servers/ariftahab/path-of-assistant/badges/score.svg" alt="Path of Assistant MCP server on Glama" />
-  </a>
-</p>
-
-<div align="center">
-
-[![M8ven Score](https://m8ven.ai/badge/mcp/ariftahab-path-of-assistant-7t22sn?v=f611a67f6b8e0c6cde93846b180e51fb)](https://m8ven.ai/mcp/ariftahab-path-of-assistant-7t22sn?s=readme)
-
-</div>
 
 > [!NOTE]
 > **Trade Price Check (Opt-In, Off by Default):** Building `pathofexile.com/trade2` search links always works with zero configuration. Live price checking (`trade-price` / `poe2_trade_price`) is separate and **disabled by default** because it queries the trade site's undocumented `api/trade2` endpoints, which are **not approved by Grinding Gear Games and are used at your own risk**. Turn it on explicitly in **Settings → Live price check** (or `TRADE_PRICE_CHECK_ENABLED=true` for CLI/MCP). When enabled, every result repeats this notice, stays within half of GGG's rate-limit headers (max 4 new checks/min shared across chat, CLI, and MCP), and refuses vague or unfiltered searches rather than pricing the wrong query.
@@ -244,7 +180,6 @@ path-of-assistant/
 │   │   ├── agent.py              # 9-CLI streaming agent + deterministic PoE 2 precomputation
 │   │   ├── main.py               # FastAPI API + static frontend host
 │   │   ├── app_settings.py       # Persistent Settings dialog (CLIs, models, price check, window mode)
-│   │   ├── updater.py            # In-app updater (git pull --ff-only or release archive with rollback)
 │   │   ├── passive_tree.py       # PoE 2 v1.0 Passive Tree BFS & stat engine (5,459 nodes)
 │   │   ├── item_parser.py        # Deterministic Ctrl+C PoE 2 item DPS, rune & resistance parser
 │   │   ├── item_compare.py       # Overlay & workspace item comparison against equipped PoB2 gear
@@ -290,8 +225,6 @@ path-of-assistant/
 - **[Mobalytics](https://mobalytics.gg/poe-2)** — Build guides, added as the `.zip` the site exports. Its links can be read only while Mobalytics allows automated requests, which it currently blocks.
 
 <p align="center">
-  <br />
-  If Path of Assistant helps your build, consider <a href="https://github.com/ariftahab/path-of-assistant"><strong>starring the repo</strong></a> or <a href="https://buymeacoffee.com/ariftahab"><strong>supporting the project</strong></a> ♥
   <br />
   <sub>Independent fan-made open-source project under the <a href="LICENSE">MIT License</a>. Not affiliated with or endorsed by Grinding Gear Games. Path of Exile 2 is a trademark of Grinding Gear Games.</sub>
 </p>

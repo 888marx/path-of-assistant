@@ -20,7 +20,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import httpx
 
-GITHUB_REPO = "ariftahab/path-of-assistant"
+GITHUB_REPO = "888marx/path-of-assistant"
 GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO}"
 GITHUB_LATEST_RELEASE_URL = f"{GITHUB_REPO_URL}/releases/latest"
 RELEASE_ASSET_NAME = "PathOfAssistant-win.zip"

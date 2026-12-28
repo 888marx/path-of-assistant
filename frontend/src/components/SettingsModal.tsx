@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Github,
   Globe,
-  Heart,
   Loader2,
   RefreshCw,
   RotateCw,
@@ -22,7 +21,6 @@ import OverlaySettingsPanel from "./OverlaySettingsPanel";
 import {
   AppSettings,
   GITHUB_REPO_URL,
-  SUPPORT_URL,
   UiLanguage,
   UpdateResult,
   UpdateStatus,
@@ -541,15 +539,6 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                 />
                 {t("settings.check")}
               </button>
-              <a
-                href={SUPPORT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[#b58a42]/80 bg-gradient-to-b from-[#24170c] to-[#150d07] px-3 py-1 text-xs font-semibold text-[#f2d291] transition hover:border-[#ebd094] hover:text-[#fff0c9]"
-              >
-                <Heart className="h-3.5 w-3.5 shrink-0 text-[#dfba78]" />
-                {t("common.support")}
-              </a>
               <a
                 href={GITHUB_REPO_URL}
                 target="_blank"

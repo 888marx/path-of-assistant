@@ -23,7 +23,7 @@ If you discover a security vulnerability (such as command injection in a CLI ada
 
 1. **Please do not open a public GitHub issue.**
 2. Use GitHub's private vulnerability reporting on this repository:  
-   **Security tab → Advisories → Report a vulnerability** (`https://github.com/ariftahab/path-of-assistant/security/advisories/new`).
+   **Security tab → Advisories → Report a vulnerability** (`https://github.com/888marx/path-of-assistant/security/advisories/new`).
 3. Include:
    - Affected file(s) or endpoint(s)
    - Steps to reproduce or proof of concept

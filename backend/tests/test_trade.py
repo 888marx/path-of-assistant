@@ -932,7 +932,7 @@ def test_default_cache_path_is_git_ignored_backend_data():
 def test_user_agent_has_the_shape_ggg_asks_for():
     agent = trade.HEADERS["User-Agent"]
     assert re.fullmatch(
-        r"PathOfAssistant/\d+\.\d+\.\d+ \(contact: https://github\.com/ariftahab/path-of-assistant/issues\)", agent
+        r"PathOfAssistant/\d+\.\d+\.\d+ \(contact: https://github\.com/888marx/path-of-assistant/issues\)", agent
     )
     assert "oauth" not in agent.lower() and "@" not in agent
     main_py = (Path(trade.__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")

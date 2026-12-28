@@ -191,7 +191,7 @@ install_agy() {
 # Setup installs and signs in to Antigravity only.
 choose_provider() {
     local answer id name url sign_in
-    local guide="https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md"
+    local guide="https://github.com/888marx/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md"
     local guide_file="${ROOT_DIR}/LOCAL-AI-GUIDE.md"
     cli_state() { if command -v "$1" >/dev/null 2>&1; then echo "found on this computer"; else echo "not installed"; fi; }
     while true; do
@@ -308,7 +308,7 @@ EOF
     <key>CFBundleDisplayName</key>
     <string>Path of Assistant</string>
     <key>CFBundleIdentifier</key>
-    <string>com.ariftahab.path-of-assistant</string>
+    <string>com.888marx.path-of-assistant</string>
     <key>CFBundleExecutable</key>
     <string>PathOfAssistant</string>
     <key>CFBundlePackageType</key>

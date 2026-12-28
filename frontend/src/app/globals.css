@@ -144,12 +144,17 @@ html:lang(ko) .font-mono {
 }
 
 .poe-markdown code {
-  background-color: rgba(139, 92, 246, 0.08);
+  font-family: inherit;
+  background: transparent;
   border: none;
   color: #d8c8ff;
-  padding: 0.05rem 0.28rem;
-  border-radius: 0.25rem;
-  font-size: 0.88em;
+  font-weight: 500;
+  padding: 0;
+  font-size: inherit;
+}
+
+.poe-markdown blockquote p:last-child {
+  margin-bottom: 0;
 }
 
 .poe-markdown pre {

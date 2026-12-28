@@ -12,12 +12,13 @@ import {
 import {
   BookOpen,
   BookmarkCheck,
+  Check,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
+  Copy,
   ExternalLink,
   FolderKanban,
-  Heart,
   ImagePlus,
   Layers,
   Link2,
@@ -58,6 +59,7 @@ import {
   askAboutComparison,
   createSession,
   deleteSession,
+  exportPoB2Code,
   getOverlayEventsUrl,
   getOverlayState,
   getSession,
@@ -81,7 +83,7 @@ import GoogleSignIn from "./GoogleSignIn";
 import ChatToolbar from "./ChatToolbar";
 import ItemPasteModal from "./ItemPasteModal";
 import SettingsModal from "./SettingsModal";
-import { SUPPORT_URL, checkForUpdates, registerAutoUpdateOnClose } from "@/lib/settings";
+import { checkForUpdates, registerAutoUpdateOnClose } from "@/lib/settings";
 import MarkdownRenderer from "./MarkdownRenderer";
 import { DRAG_MIME } from "./MobalyticsPanel";
 import PassiveRespecPanel, { PassivePlanDetails, PassivePlanSummary } from "./PassiveRespecPanel";
@@ -362,6 +364,7 @@ export default function ChatInterface() {
   const [mobaUrl, setMobaUrl] = useState("");
   const [mobaLoading, setMobaLoading] = useState(false);
   const [mobaError, setMobaError] = useState<string | null>(null);
+  const [pobCopied, setPobCopied] = useState(false);
   const [overlayLaunching, setOverlayLaunching] = useState(false);
   const [overlayStatus, setOverlayStatus] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -580,12 +583,16 @@ export default function ChatInterface() {
     return () => observer.disconnect();
   }, [input, composerPlaceholder]);
 
-  // The overlay can change the active session's build (Equipped button, undo local changes).
+  // The overlay or local PoB2 watcher can change or auto-load the active session's build.
   // Follow it, otherwise the chat would keep sending the build as it was before.
   const activeSessionIdRef = useRef<string | null>(null);
+  const loadedBuildRef = useRef<MobalyticsBuild | null>(null);
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
+  useEffect(() => {
+    loadedBuildRef.current = loadedBuild;
+  }, [loadedBuild]);
 
   useEffect(() => {
     const es = new EventSource(getOverlayEventsUrl());
@@ -594,6 +601,19 @@ export default function ChatInterface() {
         const msg = JSON.parse(ev.data);
         if (msg.type === "client_log" && msg.payload) {
           setClientLog(msg.payload as ClientLogState);
+          return;
+        }
+        if (msg.type === "pob_build_synced") {
+          const syncedSid = msg.payload?.session_id;
+          listSessions().then(setSessions).catch(() => {});
+          if (
+            syncedSid &&
+            (!activeSessionIdRef.current ||
+              !loadedBuildRef.current ||
+              syncedSid === activeSessionIdRef.current)
+          ) {
+            void loadSession(syncedSid);
+          }
           return;
         }
         if (msg.type !== "build_updated") return;
@@ -1609,6 +1629,32 @@ export default function ChatInterface() {
                 <span className="hidden [@container(min-width:800px)]:inline">{t("nav.sync_pob")}</span>
               </button>
 
+              {loadedBuild?.pob_xml_path && activeSessionId && (
+                <button
+                  onClick={async () => {
+                    try {
+                      const { code } = await exportPoB2Code(activeSessionId);
+                      await navigator.clipboard.writeText(code);
+                      setPobCopied(true);
+                      window.setTimeout(() => setPobCopied(false), 2000);
+                    } catch (err) {
+                      setMobaError(err instanceof Error ? err.message : "Could not copy PoB2 share code.");
+                    }
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-[#4a2225] bg-[#190e10] px-2.5 py-1.5 text-xs font-medium text-[#f3dca4] transition hover:border-[#dfba78]"
+                  title="Copy current build as a PoB2 / Solved Exile share code"
+                >
+                  {pobCopied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-[#dfba78]" />
+                  )}
+                  <span className="hidden [@container(min-width:960px)]:inline">
+                    {pobCopied ? "Copied!" : "Copy PoB2 Code"}
+                  </span>
+                </button>
+              )}
+
               <button
                 onClick={handleLaunchOverlay}
                 disabled={overlayLaunching}
@@ -1765,18 +1811,6 @@ export default function ChatInterface() {
                   plan={passivePlan}
                 />
                 {passivePlan && <PassivePlanDetails plan={passivePlan} />}
-                <div className="flex justify-center pb-2 pt-1">
-                  <a
-                    href={SUPPORT_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-[#b58a42]/80 bg-gradient-to-b from-[#24170c] to-[#150d07] px-4 py-1.5 text-xs font-semibold text-[#f2d291] shadow-[0_0_18px_rgba(223,186,120,0.14)] transition hover:border-[#ebd094] hover:from-[#2f1e0f] hover:to-[#1d120a] hover:text-[#fff0c9] hover:shadow-[0_0_24px_rgba(223,186,120,0.26)]"
-                    title={t("common.support_app")}
-                  >
-                    <Heart className="h-3.5 w-3.5 shrink-0 text-[#dfba78]" />
-                    <span>{t("common.support_app")}</span>
-                  </a>
-                </div>
               </div>
             ) : !loadedBuild || !activeVariant ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
@@ -2051,19 +2085,6 @@ export default function ChatInterface() {
                     onSelectElement={attachElement}
                   />
                 )}
-
-                <div className="mt-1.5 flex justify-center pb-1">
-                  <a
-                    href={SUPPORT_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-[#b58a42]/80 bg-gradient-to-b from-[#24170c] to-[#150d07] px-4 py-1.5 text-xs font-semibold text-[#f2d291] shadow-[0_0_18px_rgba(223,186,120,0.14)] transition hover:border-[#ebd094] hover:from-[#2f1e0f] hover:to-[#1d120a] hover:text-[#fff0c9] hover:shadow-[0_0_24px_rgba(223,186,120,0.26)]"
-                    title={t("common.support_app")}
-                  >
-                    <Heart className="h-3.5 w-3.5 shrink-0 text-[#dfba78]" />
-                    <span>{t("common.support_app")}</span>
-                  </a>
-                </div>
               </div>
             )}
           </div>
@@ -2192,16 +2213,6 @@ export default function ChatInterface() {
                       {t("nav.memory")}{memSummary ? `: ${memSummary}` : ""}
                     </span>
                   </button>
-                  <a
-                    href={SUPPORT_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[#b58a42]/80 bg-gradient-to-b from-[#24170c] to-[#150d07] px-3 py-1 text-xs font-semibold text-[#f2d291] transition hover:border-[#ebd094] hover:text-[#fff0c9]"
-                    title={t("common.support_app")}
-                  >
-                    <Heart className="h-3.5 w-3.5 shrink-0 text-[#dfba78]" />
-                    <span>{t("common.support")}</span>
-                  </a>
                   <button
                     onClick={() => setSettingsOpen(true)}
                     className="relative inline-flex items-center gap-1 rounded border border-[#3a1e20] bg-[#130a0b] px-2 py-1 text-xs text-[#d1c5be] transition hover:border-[#9a2c2c] hover:text-[#f3e9dc]"

@@ -66,11 +66,13 @@ from app.pob_engine import installed_pob2_stamp, pob_engine
 from app.pob_parser import (
     POB_SLOT_MAP,
     cache_build_xml,
+    encode_pob_xml,
     find_local_pob2_builds,
     import_local_pob2_xml,
     import_pob2_build,
     main_skill_of,
     passives_in_use,
+    pick_preferred_local_build,
     read_build_xml,
     rebuild_build_from_xml,
     reuse_icons,
@@ -114,20 +116,80 @@ async def _client_log_poll_loop() -> None:
         await asyncio.sleep(1.5)
 
 
+def _has_any_loaded_build_session() -> bool:
+    for s in session_store.list_sessions():
+        if s.get("env_key") and s["env_key"] != "general":
+            return True
+    return False
+
+
+async def _pob_builds_watch_loop() -> None:
+    """Auto-load the first saved PoB2 character on fresh installs and auto-refresh on Ctrl+S saves."""
+    known_mtimes: dict[str, float] = {}
+    try:
+        initial = await asyncio.to_thread(find_local_pob2_builds)
+        for b in initial:
+            known_mtimes[b["path"]] = float(b.get("modified_ts") or 0.0)
+        if initial and not _has_any_loaded_build_session():
+            chosen = pick_preferred_local_build(initial, overlay_hub.client_log.state.character_name)
+            if chosen:
+                try:
+                    synced = await _sync_local_pob_build(file_path=chosen["path"], session_id=None)
+                    sess = synced.get("session") or {}
+                    overlay_hub.publish(
+                        "pob_build_synced",
+                        {"session_id": sess.get("id"), "title": synced.get("title"), "path": chosen["path"]},
+                    )
+                    logger.info("Auto-loaded initial local PoB2 build: %s", chosen["path"])
+                except Exception:
+                    logger.debug("Initial PoB2 auto-load failed", exc_info=True)
+    except Exception:
+        logger.debug("Initial PoB2 build scan failed", exc_info=True)
+
+    while True:
+        await asyncio.sleep(3.0)
+        try:
+            current = await asyncio.to_thread(find_local_pob2_builds)
+            changed_build: dict[str, Any] | None = None
+            for b in current:
+                path = b["path"]
+                mtime = float(b.get("modified_ts") or 0.0)
+                prev = known_mtimes.get(path)
+                if prev is None or mtime > prev + 0.5:
+                    known_mtimes[path] = mtime
+                    if changed_build is None or mtime > float(changed_build.get("modified_ts") or 0.0):
+                        changed_build = b
+            if changed_build:
+                synced = await _sync_local_pob_build(file_path=changed_build["path"], session_id=None)
+                sess = synced.get("session") or {}
+                overlay_hub.publish(
+                    "pob_build_synced",
+                    {"session_id": sess.get("id"), "title": synced.get("title"), "path": changed_build["path"]},
+                )
+                logger.info("Auto-synced updated local PoB2 build: %s", changed_build["path"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.debug("PoB2 Builds watch iteration failed", exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     apply_saved_cli_choices()
     clear_restart_flag()
     overlay_hub.poll_client_log()
     poll_task = asyncio.create_task(_client_log_poll_loop())
+    pob_watch_task = asyncio.create_task(_pob_builds_watch_loop())
     try:
         yield
     finally:
         poll_task.cancel()
-        try:
-            await poll_task
-        except asyncio.CancelledError:
-            pass
+        pob_watch_task.cancel()
+        for task in (poll_task, pob_watch_task):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         cancel_update_on_close()
         pob_engine.shutdown()
         cancel_sign_in()
@@ -939,23 +1001,19 @@ def _synced_title(title: str, old_env_title: str, env_title: str) -> str:
     return f"{env_title} — {match[2]}"
 
 
-@app.post("/api/pob/sync-local")
-async def sync_local_pob_endpoint(req: SyncLocalPoBRequest):
-    try:
-        open_session = (
-            session_store.get_session(req.session_id, include_messages=False, include_build=True)
-            if req.session_id
-            else None
-        )
-        build = await import_local_pob2_xml(
-            file_path=req.file_path, prefer_skill=main_skill_of((open_session or {}).get("loaded_build"))
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to read PoB2 file: {exc}")
+async def _sync_local_pob_build(
+    file_path: str | None = None, session_id: str | None = None
+) -> dict[str, Any]:
+    open_session = (
+        session_store.get_session(session_id, include_messages=False, include_build=True)
+        if session_id
+        else None
+    )
+    build = await import_local_pob2_xml(
+        file_path=file_path, prefer_skill=main_skill_of((open_session or {}).get("loaded_build"))
+    )
 
-    _keep_known_icons(build, req.session_id)
+    _keep_known_icons(build, session_id)
     mem = _character_memory_from_build(build)
 
     env_key = build["url"]
@@ -965,7 +1023,11 @@ async def sync_local_pob_endpoint(req: SyncLocalPoBRequest):
     # a different character gets a new session below.
     updated_session = None
     replaced_local_changes = 0
-    existing = _session_for_synced_build(req.session_id, build)
+    existing = _session_for_synced_build(session_id, build)
+    if existing is None and session_id is None:
+        other = next((s for s in session_store.list_sessions() if s["env_key"] == env_key), None)
+        if other:
+            existing = other
     if existing:
         # A session found by its build key was read from the list, which leaves the build out
         old = session_store.get_session(existing["id"], include_messages=False, include_build=True) or {}
@@ -1006,6 +1068,16 @@ async def sync_local_pob_endpoint(req: SyncLocalPoBRequest):
     return {**build, "session": updated_session, "replaced_local_changes": replaced_local_changes}
 
 
+@app.post("/api/pob/sync-local")
+async def sync_local_pob_endpoint(req: SyncLocalPoBRequest):
+    try:
+        return await _sync_local_pob_build(file_path=req.file_path, session_id=req.session_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to read PoB2 file: {exc}")
+
+
 @app.post("/api/pob/import")
 async def import_pob_endpoint(req: ImportPoBRequest):
     try:
@@ -1029,6 +1101,22 @@ async def import_pob_endpoint(req: ImportPoBRequest):
         loaded_build=build,
     )
     return {**build, "session": created_session}
+
+
+@app.get("/api/pob/export")
+async def export_pob_endpoint(session_id: str = Query(..., max_length=100)):
+    """Export the session's current PoB2 XML (including local overlay equips) as a share code."""
+    session = session_store.get_session(session_id, include_messages=False, include_build=True)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    loaded_build = session.get("loaded_build")
+    build_xml = read_build_xml(loaded_build)
+    if not build_xml:
+        raise HTTPException(status_code=404, detail="No PoB2 build loaded in this session.")
+    return {
+        "code": encode_pob_xml(build_xml),
+        "title": str((loaded_build or {}).get("title") or session.get("env_title") or "PoB2 Build"),
+    }
 
 
 @app.post("/api/mobalytics/parse")

@@ -118,7 +118,7 @@ Write-Host "AFTER=[$(Get-ConfiguredProvider)]"
         ("4,,", "claude", "agy", "suspend accounts"),  # Enter does not accept the warning
         ("2,", "", "agy", "Codex is not installed"),
         ("9,2", "codex", "codex", "Please type a number from 1 to 5"),
-        ("5,3", "opencode", "opencode", "OPENED https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md#"),
+        ("5,3", "opencode", "opencode", "OPENED https://github.com/888marx/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md#"),
         ("5,", "", "agy", "The guide opens in your browser"),
     ],
 )

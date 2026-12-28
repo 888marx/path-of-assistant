@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$SkipShortcuts,
     [switch]$SkipLaunch,
@@ -269,7 +269,7 @@ function Select-AiProvider {
         "3" = @{ Id = "opencode"; Name = "OpenCode"; Install = "https://opencode.ai/docs/"; SignIn = "opencode auth login" }
         "4" = @{ Id = "claude"; Name = "Claude Code"; Install = "https://code.claude.com/docs/en/setup"; SignIn = "claude" }
     }
-    $guide = "https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md"
+    $guide = "https://github.com/888marx/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md"
     $guideFile = Join-Path $RootDir "LOCAL-AI-GUIDE.md"
     while ($true) {
         Update-SessionPath
@@ -359,6 +359,85 @@ function New-AppShortcuts {
     Write-Ok "Created Desktop and Start Menu shortcuts."
 }
 
+function Find-PoB2Install {
+    $candidates = @(
+        (Join-Path $env:APPDATA "Path of Building Community (PoE2)"),
+        (Join-Path $env:LOCALAPPDATA "Programs\Path of Building Community (PoE2)"),
+        (Join-Path $env:ProgramData "Path of Building Community (PoE2)"),
+        (Join-Path $env:ProgramFiles "Path of Building Community (PoE2)")
+    )
+    foreach ($dir in $candidates) {
+        if ($dir -and (Test-Path (Join-Path $dir "Launch.lua")) -and (Test-Path (Join-Path $dir "lua51.dll"))) {
+            return $dir
+        }
+    }
+    return $null
+}
+
+function Install-PoB2Portable {
+    $dest = Join-Path $env:LOCALAPPDATA "Programs\Path of Building Community (PoE2)"
+    $zipUrl = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/latest/download/PathOfBuildingCommunity-PoE2-Portable.zip"
+    $zipPath = Join-Path $env:TEMP "poa-pob2-portable.zip"
+    Write-Info "Downloading Path of Building 2 (portable, official GitHub release)..."
+    Write-Log "Downloading $zipUrl"
+    try {
+        Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 300 -ErrorAction Stop
+        Write-Info "Extracting Path of Building 2 to $dest..."
+        if (Test-Path $dest) { Remove-Item -Path $dest -Recurse -Force -ErrorAction SilentlyContinue }
+        New-Item -ItemType Directory -Path $dest -Force | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $dest)
+        if (-not (Test-Path (Join-Path $dest "Launch.lua"))) {
+            $sub = Get-ChildItem -Path $dest -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($sub -and (Test-Path (Join-Path $sub.FullName "Launch.lua"))) {
+                Get-ChildItem -Path $sub.FullName -Force | Move-Item -Destination $dest
+                Remove-Item -Path $sub.FullName -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } catch {
+        Write-Log "PoB2 portable install failed: $($_.Exception.Message)"
+        return $null
+    } finally {
+        Remove-Item -Path $zipPath -Force -ErrorAction SilentlyContinue
+    }
+    return Find-PoB2Install
+}
+
+function Set-EnvPoB2Dir {
+    param([string]$PoB2Dir)
+    if (-not $PoB2Dir -or -not (Test-Path $EnvFile)) { return }
+    $content = [System.IO.File]::ReadAllText($EnvFile, [System.Text.Encoding]::UTF8)
+    if ($content -match '(?m)^POB2_INSTALL_DIR=') {
+        $content = $content -replace '(?m)^POB2_INSTALL_DIR=.*$', "POB2_INSTALL_DIR=$PoB2Dir"
+    } else {
+        $content = $content.TrimEnd() + "`nPOB2_INSTALL_DIR=$PoB2Dir`n"
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($EnvFile, $content, $utf8NoBom)
+}
+
+function Find-PoB2SavedBuild {
+    param([string]$PoB2Dir)
+    $docs = [Environment]::GetFolderPath("MyDocuments")
+    $dirs = @(
+        (Join-Path $docs "Path of Building (PoE2)\Builds"),
+        (Join-Path $docs "Path of Building Community (PoE2)\Builds"),
+        (Join-Path $env:APPDATA "Path of Building Community (PoE2)\Builds"),
+        (Join-Path $env:APPDATA "Path of Building (PoE2)\Builds")
+    )
+    if ($PoB2Dir) {
+        $dirs += (Join-Path $PoB2Dir "Builds")
+        $dirs += (Join-Path $PoB2Dir "userdata\Path of Building (PoE2)\Builds")
+    }
+    foreach ($d in ($dirs | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)) {
+        $xml = Get-ChildItem -Path $d -Filter "*.xml" -Recurse -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if ($xml) { return $xml.FullName }
+    }
+    return $null
+}
+
 # --- Main Setup Flow ---
 
 Write-Host "==================================================" -ForegroundColor DarkYellow
@@ -369,8 +448,8 @@ Write-Log "Starting setup in $RootDir"
 
 Update-SessionPath
 
-# [1/5] Python 3.11+
-Write-Step "1/5" "Checking Python..."
+# [1/6] Python 3.11+
+Write-Step "1/6" "Checking Python..."
 $venvHealthy = $false
 if (Test-Path $VenvPython) {
     $venvCheck = Test-PythonCandidate $VenvPython
@@ -394,8 +473,8 @@ if (-not $venvHealthy) {
     Write-Ok "Python $($pythonInfo.Version) found."
 }
 
-# [2/5] AI CLI: asked on the first setup only
-Write-Step "2/5" "Choosing the AI..."
+# [2/6] AI CLI: asked on the first setup only
+Write-Step "2/6" "Choosing the AI..."
 $provider = Get-ConfiguredProvider
 $mayAsk = -not $provider -and -not $NoPause
 if ($mayAsk) {
@@ -423,8 +502,8 @@ if ($provider -ne "agy") {
     Write-Ok "Using $provider for the AI chat."
 }
 
-# [3/5] Python venv, packages & .env
-Write-Step "3/5" "Setting up app environment..."
+# [3/6] Python venv, packages & .env
+Write-Step "3/6" "Setting up app environment..."
 if (-not $venvHealthy) {
     if (Test-Path $VenvDir) {
         Write-Info "Recreating virtual environment..."
@@ -449,8 +528,55 @@ Write-Ok "App packages installed."
 
 Write-DefaultEnvFile -Provider $provider
 
-# [4/5] Google Sign-In (only for Antigravity)
-Write-Step "4/5" "Checking the AI sign-in..."
+# [4/6] Path of Building 2 & initial character import
+Write-Step "4/6" "Checking Path of Building 2 & initial character..."
+$pob2Dir = Find-PoB2Install
+if (-not $pob2Dir) {
+    $pob2Dir = Install-PoB2Portable
+}
+if ($pob2Dir) {
+    Set-EnvPoB2Dir -PoB2Dir $pob2Dir
+    Write-Ok "Path of Building 2 ready ($pob2Dir)."
+    $savedBuild = Find-PoB2SavedBuild -PoB2Dir $pob2Dir
+    if ($savedBuild) {
+        Write-Ok "Saved character found ($(Split-Path -Leaf $savedBuild)) — Path of Assistant will auto-load it."
+    } elseif (-not $NoPause) {
+        $pob2Exe = Join-Path $pob2Dir "Path of Building.exe"
+        if (Test-Path $pob2Exe) {
+            Write-Host ""
+            Write-Host "  No saved PoB2 character was found yet." -ForegroundColor Cyan
+            Write-Host "  Path of Building 2 can open now so you can authorize with Path of Exile once," -ForegroundColor Gray
+            Write-Host "  import your character (Import/Export Build -> Authorize -> Import), and press Ctrl+S." -ForegroundColor Gray
+            Write-Host "  Path of Assistant will then load your character automatically on first launch." -ForegroundColor Gray
+            $pobAnswer = "$(Read-Host '  Press Enter to open Path of Building 2 now, or type S to skip')".Trim()
+            if ($pobAnswer -notmatch '^[sS]') {
+                Write-Info "Opening Path of Building 2... Save your character (Ctrl+S), then close PoB2 or press Enter here."
+                $pobProc = Start-Process -FilePath $pob2Exe -WorkingDirectory $pob2Dir -PassThru
+                while (-not $pobProc.HasExited) {
+                    Start-Sleep -Seconds 2
+                    $savedBuild = Find-PoB2SavedBuild -PoB2Dir $pob2Dir
+                    if ($savedBuild) {
+                        Write-Ok "Detected saved character: $(Split-Path -Leaf $savedBuild)!"
+                        break
+                    }
+                }
+                if (-not $savedBuild) {
+                    $savedBuild = Find-PoB2SavedBuild -PoB2Dir $pob2Dir
+                }
+                if ($savedBuild) {
+                    Write-Ok "Character ready — Path of Assistant will load it automatically on startup."
+                } else {
+                    Write-Info "No character saved yet. Whenever you save one in PoB2 (Ctrl+S), Path of Assistant will pick it up automatically."
+                }
+            }
+        }
+    }
+} else {
+    Write-WarnLine "Path of Building 2 could not be installed automatically. You can install it later for exact character DPS swaps."
+}
+
+# [5/6] Google Sign-In (only for Antigravity)
+Write-Step "5/6" "Checking the AI sign-in..."
 $signedIn = $false
 if ($agyExe) {
     try {
@@ -513,8 +639,8 @@ if ($signedIn) {
     }
 }
 
-# [5/5] Shortcuts & Launch
-Write-Step "5/5" "Finishing up..."
+# [6/6] Shortcuts & Launch
+Write-Step "6/6" "Finishing up..."
 if (-not $SkipShortcuts) {
     New-AppShortcuts
 }

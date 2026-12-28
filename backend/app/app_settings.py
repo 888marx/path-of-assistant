@@ -16,6 +16,8 @@ from typing import Any, Literal, get_args
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, field_validator
 
+from app.cli_api_keys import API_KEYS_KEY, api_key_status, checked_api_key, saved_api_keys
+from app.cli_models import forget_account_models
 from app.config import CliProvider, get_settings
 from app.tools import trade_price
 
@@ -33,7 +35,6 @@ PRICE_CHECK_RISK_NOTE = (
 OPEN_IN_APP_WINDOW_KEY = "open_in_app_window"
 SELECTED_MODELS_KEY = "selected_models"
 UI_LANGUAGE_KEY = "ui_language"
-CLAUDE_API_KEY = "claude_api"
 
 UiLanguage = Literal["en", "tr", "de", "fr", "es", "pt", "ru", "ja", "ko", "zh-TW"]
 
@@ -126,47 +127,6 @@ def _cli_changes(patch: SettingsPatch) -> dict[str, Any]:
     return changes
 
 
-def _claude_api() -> dict[str, str]:
-    """The saved Claude API key and address; empty without a key."""
-    saved = _read(trade_price.SETTINGS_FILE).get(CLAUDE_API_KEY)
-    if not isinstance(saved, dict) or not isinstance(saved.get("key"), str) or not saved["key"]:
-        return {}
-    return {"key": saved["key"], "base_url": str(saved.get("base_url") or "")}
-
-
-def claude_api_env() -> dict[str, str]:
-    """Environment that makes Claude Code use the saved API key instead of the signed-in account."""
-    api = _claude_api()
-    if not api:
-        return {}
-    if not api["base_url"]:
-        # An empty token: one from the user's own environment would win over the key
-        return {"ANTHROPIC_API_KEY": api["key"], "ANTHROPIC_AUTH_TOKEN": ""}
-    # Sites that resell models read the key from either header, so both are sent
-    return {
-        "ANTHROPIC_API_KEY": api["key"],
-        "ANTHROPIC_AUTH_TOKEN": api["key"],
-        "ANTHROPIC_BASE_URL": api["base_url"],
-    }
-
-
-def _checked_claude_api(patch: ClaudeApiPatch) -> dict[str, str] | None:
-    """The key and address to save, or None to remove them. Errors never repeat the key."""
-    key = _claude_api().get("key", "") if patch.key is None else patch.key.strip()
-    if not key:
-        return None
-    if not re.fullmatch(r"[\x21-\x7e]{8,500}", key):
-        raise HTTPException(status_code=400, detail="This does not look like an API key.")
-    url = patch.base_url.strip()
-    if url and "://" not in url:
-        url = "https://" + url
-    # Claude Code adds /v1/messages itself
-    url = re.sub(r"(/v1(/messages)?)?/*$", "", url)
-    if url and not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(/[\x21-\x7e]*)?", url):
-        raise HTTPException(status_code=400, detail="This address is not valid. Example: https://api.example.com")
-    return {"key": key, "base_url": url}
-
-
 def ui_language() -> str:
     """The language chosen for the app's interface."""
     saved = _read(trade_price.SETTINGS_FILE).get(UI_LANGUAGE_KEY)
@@ -178,7 +138,6 @@ def current_settings() -> dict[str, Any]:
     saved = _read(trade_price.SETTINGS_FILE)
     open_in_app_window = saved.get(OPEN_IN_APP_WINDOW_KEY)
     settings = get_settings()
-    api = _claude_api()
     return {
         "trade_price_check": {
             "enabled": status["enabled"],
@@ -197,8 +156,7 @@ def current_settings() -> dict[str, Any]:
                 for cli in get_args(CliProvider)
             ],
         },
-        # Never the key itself: only its end, so the user can tell which one is saved
-        "claude_api": {"key_end": api["key"][-4:] if api else "", "base_url": api.get("base_url", "")},
+        "api_keys": api_key_status(),
         "open_in_app_window": open_in_app_window if isinstance(open_in_app_window, bool) else True,
         "ui_language": ui_language(),
     }
@@ -218,9 +176,10 @@ class CliModelChoice(BaseModel):
         return value
 
 
-class ClaudeApiPatch(BaseModel):
+class ApiKeyPatch(BaseModel):
+    cli: CliProvider
     key: str | None = None  # None = keep the saved one, "" = remove it
-    base_url: str = ""  # "" = Anthropic itself
+    base_url: str = ""  # "" = the usual one
 
 
 class SettingsPatch(BaseModel):
@@ -230,7 +189,7 @@ class SettingsPatch(BaseModel):
     cli_provider: CliProvider | None = None
     cli_fallback_provider: CliProvider | Literal[""] | None = None  # "" = no fallback
     cli_model: CliModelChoice | None = None
-    claude_api: ClaudeApiPatch | None = None
+    api_key: ApiKeyPatch | None = None
 
 
 @router.get("/api/settings")
@@ -263,15 +222,21 @@ async def update_settings_endpoint(patch: SettingsPatch) -> dict[str, Any]:
             save_setting(UI_LANGUAGE_KEY, patch.ui_language)
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not save the setting: {exc}")
-    if patch.claude_api is not None:
-        value = _checked_claude_api(patch.claude_api)
+    if patch.api_key is not None:
+        cli = patch.api_key.cli
         try:
-            save_setting(CLAUDE_API_KEY, value)
+            value = checked_api_key(cli, patch.api_key.key, patch.api_key.base_url)
+            others = {name: api for name, api in saved_api_keys().items() if name != cli}
+            save_setting(API_KEYS_KEY, {**others, cli: value} if value else others)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not save the setting: {exc}")
         from app.agent import forget_quota_cooldowns  # agent imports this module
 
-        forget_quota_cooldowns("claude")
+        # The key has its own quota and models
+        forget_quota_cooldowns(cli)
+        forget_account_models(cli)
     cli_changes = _cli_changes(patch)
     if cli_changes:
         try:

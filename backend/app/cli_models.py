@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
 import time
 from collections.abc import Callable
 
+from app.cli_api_keys import api_key_args, api_key_env
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -103,10 +105,11 @@ def find_substitute(model: str) -> str | None:
     return best
 
 
-def forget_account_models() -> None:
-    """After a sign-in: another account can have other models."""
-    _substitutes.clear()
-    _cache.pop("agy", None)
+def forget_account_models(provider: str = "agy") -> None:
+    """After a sign-in or a new API key: another account can have other models."""
+    if provider == "agy":
+        _substitutes.clear()
+    _cache.pop(provider, None)
 
 
 def list_cli_models(provider: str) -> ModelList:
@@ -125,7 +128,8 @@ def list_cli_models(provider: str) -> ModelList:
         args, parse = _LISTERS[provider]
         try:
             proc = subprocess.run(
-                [bin_path, *args],
+                [bin_path, *api_key_args(provider), *args],
+                env={**os.environ, **api_key_env(provider)},
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,

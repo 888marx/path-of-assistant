@@ -15,7 +15,7 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import ClaudeApiKeyForm from "./ClaudeApiKeyForm";
+import ApiKeyForm from "./ApiKeyForm";
 import CliModelPicker from "./CliModelPicker";
 import CliUsagePanel from "./CliUsagePanel";
 import OverlaySettingsPanel from "./OverlaySettingsPanel";
@@ -30,7 +30,7 @@ import {
   getAppSettings,
   restartApp,
   runAppUpdate,
-  setClaudeApi,
+  setApiKey,
   setCliFallback,
   setCliModel,
   setCliProvider,
@@ -310,38 +310,42 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                     ))}
                 </select>
               </div>
-              {(cli.provider === "claude" || cli.fallback === "claude") && (
-                <>
-                  {!settings.claude_api?.key_end && (
-                    <p className="text-[11px] leading-relaxed text-[#e9cf94]">
-                      {t("settings.claude_terms")}
-                    </p>
-                  )}
-                  {settings.claude_api && (
-                    <ClaudeApiKeyForm
-                      key={`${settings.claude_api.key_end}|${settings.claude_api.base_url}`}
-                      saved={settings.claude_api}
-                      disabled={saving}
-                      onSave={(key, baseUrl) => void save(() => setClaudeApi(key, baseUrl))}
-                    />
-                  )}
-                </>
+              {(cli.provider === "claude" || cli.fallback === "claude") && !settings.api_keys?.claude?.key_end && (
+                <p className="text-[11px] leading-relaxed text-[#e9cf94]">
+                  {t("settings.claude_terms")}
+                </p>
               )}
             </div>
           )}
 
           {cli && (
             <div className="space-y-3 rounded border border-[#3a1e20] bg-[#090607] p-4">
-              {[cli.provider, cli.fallback].filter(Boolean).map((id) => (
-                <CliModelPicker
-                  key={id}
-                  cli={id}
-                  cliLabel={cliLabel(id)}
-                  selected={cli.models?.[id] ?? ""}
-                  disabled={saving}
-                  onSelect={(model) => void save(() => setCliModel(id, model))}
-                />
-              ))}
+              {[cli.provider, cli.fallback].filter(Boolean).map((id) => {
+                const apiKey = settings.api_keys?.[id];
+                return (
+                  <div key={id} className="space-y-3">
+                    <CliModelPicker
+                      // Another key can have other models
+                      key={apiKey?.key_end}
+                      cli={id}
+                      cliLabel={cliLabel(id)}
+                      selected={cli.models?.[id] ?? ""}
+                      disabled={saving}
+                      onSelect={(model) => void save(() => setCliModel(id, model))}
+                    />
+                    {apiKey && (
+                      <ApiKeyForm
+                        key={`${apiKey.key_end}|${apiKey.base_url}`}
+                        cli={id}
+                        cliLabel={cliLabel(id)}
+                        saved={apiKey}
+                        disabled={saving}
+                        onSave={(key, baseUrl) => void save(() => setApiKey(id, key, baseUrl))}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 

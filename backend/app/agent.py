@@ -23,7 +23,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from app import stash_reader
 from app import build_mechanics
-from app.app_settings import claude_api_env, ui_language
+from app.app_settings import ui_language
+from app.cli_api_keys import api_key_args, api_key_env
 from app.cli_models import find_substitute, usable_model
 from app.config import get_settings
 from app.item_compare import apply_english_metrics, character_unavailable, infer_candidate_slots
@@ -1631,6 +1632,7 @@ async def _run_agy_turn(
         "--output-format",
         "stream-json",
         "--disable-slash-commands",
+        *api_key_args("agy"),
     ]
     if conversation_id:
         cmd.extend(["--conversation", conversation_id])
@@ -1649,7 +1651,7 @@ async def _run_agy_turn(
             limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             **_cli_subprocess_kwargs(),
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **api_key_env("agy")},
         )
 
         assert proc.stdin is not None
@@ -1783,7 +1785,7 @@ async def _run_qwen_turn(
     conversation_id: str | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Execute one turn via Qwen Code (`qwen --output-format stream-json --yolo`)."""
-    cmd = [bin_path, "--output-format", "stream-json", "--yolo"]
+    cmd = [bin_path, "--output-format", "stream-json", "--yolo", *api_key_args("qwen")]
     if model:
         cmd.extend(["-m", model])
     if conversation_id:
@@ -1803,7 +1805,7 @@ async def _run_qwen_turn(
             limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             **_cli_subprocess_kwargs(),
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **api_key_env("qwen")},
         )
         assert proc.stdin is not None
         assert proc.stdout is not None
@@ -1944,6 +1946,7 @@ async def _run_codex_turn(
         "workspace-write",
         "-c",
         "sandbox_workspace_write.network_access=true",
+        *api_key_args("codex"),
     ]
     if model:
         cmd.extend(["-m", model])
@@ -1966,7 +1969,7 @@ async def _run_codex_turn(
             limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             **_cli_subprocess_kwargs(),
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **api_key_env("codex")},
         )
         assert proc.stdin is not None
         assert proc.stdout is not None
@@ -2128,7 +2131,7 @@ async def _run_claude_turn(
             limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             **_cli_subprocess_kwargs(),
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", **claude_api_env()},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **api_key_env("claude")},
         )
         assert proc.stdin is not None
         assert proc.stdout is not None
@@ -2285,7 +2288,7 @@ async def _run_opencode_turn(
         "cache_read_tokens": 0,
     }
 
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", **api_key_env("opencode")}
     env.setdefault(
         "OPENCODE_PERMISSION",
         json.dumps({"*": "allow", "edit": "deny", "write": "deny"}),
@@ -2469,7 +2472,7 @@ async def _run_cursor_turn(
             limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             **_cli_subprocess_kwargs(),
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **api_key_env("cursor")},
         )
         assert proc.stdin is not None
         assert proc.stdout is not None
@@ -2608,7 +2611,7 @@ async def _run_copilot_turn(
             limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             **_cli_subprocess_kwargs(),
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **api_key_env("copilot")},
         )
         assert proc.stdin is not None
         assert proc.stdout is not None
@@ -2701,7 +2704,7 @@ async def _run_amp_turn(
             limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             **_cli_subprocess_kwargs(),
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **api_key_env("amp")},
         )
         assert proc.stdin is not None
         assert proc.stdout is not None
@@ -2834,7 +2837,7 @@ async def _run_goose_turn(
     """Execute one turn via Block Goose CLI (`goose run --output-format stream-json -q -i -`)."""
     del conversation_id
     cmd = [bin_path, "run", "--output-format", "stream-json", "-q", "-i", "-"]
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", **api_key_env("goose")}
     if model:
         env["GOOSE_MODEL"] = model
 

@@ -441,6 +441,15 @@ export async function importPoB2Build(
   return res.json();
 }
 
+export async function exportPoB2Code(sessionId: string): Promise<{ code: string; title: string }> {
+  const res = await fetch(`${API_BASE}/api/pob/export?session_id=${encodeURIComponent(sessionId)}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `Error (${res.status})` }));
+    throw new Error(err.detail || `Failed to export PoB2 share code (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function parseMobalyticsBuild(
   url: string,
   sessionId?: string | null

@@ -214,6 +214,8 @@ def main() -> int:
             op = req.get("op")
             if op == "load":
                 _reply(json.loads(lua.call("poa_load_build", str(req.get("xml") or ""))))
+            elif op == "save_xml":
+                _reply(json.loads(lua.call("poa_save_xml", "")))
             elif op == "compare":
                 _reply(json.loads(lua.call("poa_compare", str(req.get("item") or ""))))
             elif op == "equip":

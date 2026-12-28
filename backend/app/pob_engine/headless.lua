@@ -209,6 +209,20 @@ function poa_load_build(xmlText)
 	return json.encode({ ok = true, stats = pickStats(build.calcsTab.mainOutput) })
 end
 
+-- Compose canonical PoB2 XML (including calculated <PlayerStat> and <MinionStat> tags) for the
+-- currently loaded build. Used when an imported share code (e.g. from Solved Exile) omits <PlayerStat>.
+function poa_save_xml()
+	local build = currentBuild()
+	if not build or not build.calcsTab or not build.calcsTab.mainOutput then
+		return json.encode({ ok = false, error = "No build loaded." })
+	end
+	local xmlText = build:SaveDB("Path of Assistant")
+	if type(xmlText) ~= "string" or xmlText == "" then
+		return json.encode({ ok = false, error = "PoB2 could not compose build XML." })
+	end
+	return json.encode({ ok = true, xml = xmlText })
+end
+
 -- True when the item may go in this slot of the active item set / weapon set (shared by compare and equip)
 local function slotAccepts(build, item, slotName, slot)
 	local itemsTab = build.itemsTab

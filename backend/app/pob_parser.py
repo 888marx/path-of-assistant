@@ -178,6 +178,71 @@ def decode_pob_xml(raw_code: str) -> str:
         raise ValueError(f"Invalid Path of Building 2 code: {exc}") from exc
 
 
+def encode_pob_xml(xml_text: str) -> str:
+    """Encode raw PoB2 XML into a standard URL-safe base64+zlib share code (compatible with PoB2 & Solved Exile)."""
+    compressed = zlib.compress(xml_text.encode("utf-8"), level=9)
+    return base64.urlsafe_b64encode(compressed).decode("ascii")
+
+
+_MASTERY_PAIR_RE = re.compile(r"\{(\d+),(\d+)\}")
+_SOLVED_EXTRA_META_RE = re.compile(r"^[ \t]*(?:Base ID|Rare Name Word IDs|UniqueID):.*\r?\n?", re.M)
+
+
+def normalize_pob_xml(xml_text: str) -> str:
+    """Normalize third-party PoB2 exports (such as Solved Exile) so PoB2 v0.28+ reads them accurately.
+
+    - Converts ``masteryEffects="{nodeId,effectId}"`` pairs on ``<Spec>`` into
+      ``<Overrides><VariantOverride nodeId="..." effectId="..."/></Overrides>`` when missing, so
+      switchable ascendancy/passive nodes across all classes (e.g. Acolyte of Chayula's Lucid Dreaming)
+      apply the chosen variant instead of conflicting options.
+    - Strips non-standard item header lines (``Base ID:``, ``Rare Name Word IDs:``, ``UniqueID:``)
+      that otherwise cause PoB2 to exit item-header parsing before ``Quality:`` / ``Sockets:`` / ``Rune:``.
+    """
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return xml_text
+
+    changed = False
+    for spec in root.findall(".//Tree/Spec"):
+        raw_effects = (spec.attrib.get("masteryEffects") or "").strip()
+        if not raw_effects:
+            continue
+        pairs = _MASTERY_PAIR_RE.findall(raw_effects)
+        if not pairs:
+            continue
+        overrides_el = spec.find("Overrides")
+        existing: set[str] = set()
+        if overrides_el is not None:
+            for vo in overrides_el.findall("VariantOverride"):
+                nid = (vo.attrib.get("nodeId") or "").strip()
+                if nid:
+                    existing.add(nid)
+        for node_id, effect_id in pairs:
+            if node_id in existing:
+                continue
+            if overrides_el is None:
+                overrides_el = ET.SubElement(spec, "Overrides")
+            ET.SubElement(overrides_el, "VariantOverride", {"nodeId": node_id, "effectId": effect_id})
+            existing.add(node_id)
+            changed = True
+
+    for it_el in root.findall(".//Items/Item"):
+        for target_attr in ("text",):
+            txt = getattr(it_el, target_attr)
+            if txt and _SOLVED_EXTRA_META_RE.search(txt):
+                setattr(it_el, target_attr, _SOLVED_EXTRA_META_RE.sub("", txt))
+                changed = True
+        for child in it_el:
+            if child.tail and _SOLVED_EXTRA_META_RE.search(child.tail):
+                child.tail = _SOLVED_EXTRA_META_RE.sub("", child.tail)
+                changed = True
+
+    if not changed:
+        return xml_text
+    return ET.tostring(root, encoding="unicode")
+
+
 def _build_item(item_data: dict[str, Any], slot: str, slot_label: str) -> dict[str, Any]:
     """A parsed PoB2 item block as the build's item dict for one slot."""
     return {
@@ -258,7 +323,8 @@ def _parse_pob_item_block(raw_text: str) -> dict[str, Any]:
     header_lines: list[str] = []
     in_mods = False
     meta_prefixes = (
-        "Rarity:", "Unique ID:", "Item Level:", "Quality:", "Sockets:",
+        "Rarity:", "Unique ID:", "UniqueID:", "Base ID:", "Rare Name Word IDs:",
+        "Item Level:", "Quality:", "Sockets:", "Charm Slots:", "Limited to:",
         "LevelReq:", "Implicits:", "Prefix:", "Suffix:", "Crafted:", "Armour:",
         "Evasion:", "Energy Shield:", "Runic Ward:", "Physical Damage:", "Elemental Damage:",
         "Critical Hit Chance:", "Attacks per Second:", "Variant:", "Selected Variant:",
@@ -289,8 +355,8 @@ def _parse_pob_item_block(raw_text: str) -> dict[str, Any]:
             header_lines.append(ln)
         else:
             # '{range:0.5}(120-160)% increased Physical Damage' -> '140% increased Physical Damage',
-            # the rolled value PoB2 shows; then strip the remaining PoB tags like {crafted}
-            clean_mod = re.sub(r"\{[^}]+\}", "", resolve_pob_range(ln)).strip()
+            # the rolled value PoB2 shows; then strip remaining PoB/Solved tags (including nested {stats:{...}})
+            clean_mod = re.sub(r"\{(?:[^{}]|\{[^{}]*\})*\}", "", resolve_pob_range(ln)).strip()
             if clean_mod:
                 mods.append(clean_mod)
                 if "{rune}" in ln:
@@ -521,8 +587,9 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
     if items_el is not None:
         for it_el in items_el.findall("Item"):
             iid = it_el.attrib.get("id")
-            if iid and it_el.text:
-                items_by_id[iid] = _parse_pob_item_block(it_el.text)
+            raw_item = "".join(it_el.itertext()).strip()
+            if iid and raw_item:
+                items_by_id[iid] = _parse_pob_item_block(raw_item)
 
     equipped_items: list[dict[str, Any]] = []
     swap_items: list[dict[str, Any]] = []
@@ -1095,17 +1162,20 @@ def find_local_pob2_builds() -> list[dict[str, Any]]:
         candidate_dirs.append(Path(appdata) / "Path of Building Community (PoE2)" / "Builds")
         candidate_dirs.append(Path(appdata) / "Path of Building (PoE2)" / "Builds")
 
+    # Portable or custom PoB2 installs keep Builds/ inside their own directory (Windows, macOS & Linux)
+    from app.pob_engine import find_pob2_install
+
+    installed_pob = find_pob2_install()
+    if installed_pob:
+        candidate_dirs.append(installed_pob / "Builds")
+        candidate_dirs.append(installed_pob / "userdata" / "Path of Building (PoE2)" / "Builds")
+
     # Linux Flatpak / Rusty Path of Building / Wine default prefix paths
     if sys.platform != "win32":
         xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (home / ".local" / "share"))
         flatpak_data = home / ".var" / "app" / "community.pathofbuilding.PathOfBuilding" / "data"
         user = os.environ.get("USER") or home.name
-        # Rusty Path of Building saves in userdata/ beside its program files. The install the calc engine
-        # uses comes last: it covers POB2_INSTALL_DIR and macOS
-        from app.pob_engine import find_pob2_install
-
         program_dirs = [d / "RustyPathOfBuilding2" for d in (flatpak_data, xdg_data, home / ".local" / "share")]
-        program_dirs.extend(filter(None, [find_pob2_install()]))
         for program_dir in program_dirs:
             candidate_dirs.append(program_dir / "userdata" / "Path of Building (PoE2)" / "Builds")
             candidate_dirs.append(program_dir / "Builds")
@@ -1183,8 +1253,27 @@ def _add_dps_without_barrage(xml_text: str, parsed: dict[str, Any]) -> None:
         offence["dps_without_barrage"] = round(float(off["dps"]), 1)
 
 
+def _has_player_stats(xml_text: str) -> bool:
+    try:
+        build_el = ET.fromstring(xml_text).find("Build")
+        return build_el is not None and (
+            build_el.find("PlayerStat") is not None or build_el.find("MinionStat") is not None
+        )
+    except ET.ParseError:
+        return True
+
+
 def _parse_import(xml_text: str, source_url: str, prefer: str = "") -> tuple[str, dict[str, Any]]:
-    """What every PoB2 import goes through: a main skill that deals damage, and its DPS without Barrage."""
+    """What every PoB2 import goes through: variant normalization, calculated stats if missing,
+    a main skill that deals damage, and its DPS without Barrage.
+    """
+    from app.pob_engine import pob_engine
+
+    xml_text = normalize_pob_xml(xml_text)
+    if not _has_player_stats(xml_text):
+        calculated = pob_engine.save_calculated_xml(xml_text)
+        if calculated:
+            xml_text = calculated
     xml_text, parsed = _with_damage_skill(xml_text, source_url, prefer)
     _add_dps_without_barrage(xml_text, parsed)
     return xml_text, parsed
@@ -1214,6 +1303,22 @@ def _with_damage_skill(xml_text: str, source_url: str, prefer: str = "") -> tupl
         return xml_text, parsed
     changed["auto_main_skill"] = {"skill": picked.get("skill") or "", "selected": picked.get("selected") or ""}
     return picked["xml"], changed
+
+
+def pick_preferred_local_build(
+    builds: list[dict[str, Any]], character_name: str = ""
+) -> dict[str, Any] | None:
+    """Pick the best local PoB2 save: match active character name from Client.txt if present, else newest."""
+    if not builds:
+        return None
+    needle = character_name.strip().lower()
+    if needle:
+        for b in builds:
+            name = str(b.get("name") or "").lower()
+            stem = Path(str(b.get("path") or "")).stem.lower()
+            if needle == stem or needle in name:
+                return b
+    return builds[0]
 
 
 async def import_local_pob2_xml(file_path: str | None = None, prefer_skill: str = "") -> dict[str, Any]:

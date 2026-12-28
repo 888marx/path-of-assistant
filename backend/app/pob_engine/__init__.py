@@ -404,6 +404,14 @@ class PobEngine:
             return None
         return self._run_item_op(build_xml, {"op": "audit"}, AUDIT_TIMEOUT_S, "audit")
 
+    def save_calculated_xml(self, build_xml: str) -> str | None:
+        """Load ``build_xml`` in PoB2 and return canonical XML with calculated ``<PlayerStat>`` tags."""
+        if not build_xml or not self.available():
+            return None
+        result = self._run_item_op(build_xml, {"op": "save_xml"}, LOAD_TIMEOUT_S, "calculate stats for")
+        xml = (result or {}).get("xml")
+        return xml if isinstance(xml, str) and xml else None
+
     def skill_details(self, build_xml: str) -> list[dict[str, Any]] | None:
         """Every skill of ``build_xml``: its gems with their effect text, and PoB2's stats with it as main skill."""
         if not build_xml or not self.available():

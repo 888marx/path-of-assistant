@@ -19,6 +19,7 @@ import {
   Copy,
   ExternalLink,
   FolderKanban,
+  Hammer,
   ImagePlus,
   Layers,
   Link2,
@@ -88,6 +89,7 @@ import MarkdownRenderer from "./MarkdownRenderer";
 import { DRAG_MIME } from "./MobalyticsPanel";
 import PassiveRespecPanel, { PassivePlanDetails, PassivePlanSummary } from "./PassiveRespecPanel";
 import PassiveTreeCanvas from "./PassiveTreeCanvas";
+import CraftingPanel from "./CraftingPanel";
 import SkillsGrid from "./SkillsGrid";
 import { resourceWarnings } from "@/lib/resourceWarnings";
 import {
@@ -137,7 +139,7 @@ function isBuildSource(text: string): boolean {
   );
 }
 
-type WorkspaceTab = "equipment" | "skills" | "tree";
+type WorkspaceTab = "equipment" | "skills" | "tree" | "craft";
 
 const EMPTY_MEMORY: CharacterMemory = {
   class_name: "",
@@ -1752,6 +1754,17 @@ export default function ChatInterface() {
                 <Network className="h-3.5 w-3.5" />
                 {t("nav.passive_tree")}
               </button>
+              <button
+                onClick={() => setWorkspaceTab("craft")}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition ${
+                  workspaceTab === "craft"
+                    ? "border border-[#7a5828] bg-[#1e130b] text-[#f3dca4]"
+                    : "text-[#9c8985] hover:text-[#f3e9dc]"
+                }`}
+              >
+                <Hammer className="h-3.5 w-3.5" />
+                Craft
+              </button>
               {zoneChip}
             </div>
 
@@ -1791,7 +1804,13 @@ export default function ChatInterface() {
 
           {/* Görsel Build Sahnesi */}
           <div className="flex-1 overflow-y-auto px-4 py-2">
-            {workspaceTab === "tree" ? (
+            {workspaceTab === "craft" ? (
+              <CraftingPanel
+                sessionId={activeSessionId}
+                build={loadedBuild}
+                activeVariant={activeVariant}
+              />
+            ) : workspaceTab === "tree" ? (
               <div className="space-y-3">
                 <PassiveRespecPanel
                   respec={passiveRespec}

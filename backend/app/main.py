@@ -41,6 +41,13 @@ from app.cli_login import SignInError, cancel_sign_in, finish_sign_in, start_sig
 from app.cli_models import list_cli_models
 from app.cli_quota import cli_quota
 from app.config import CliProvider, get_settings
+from app.crafting import (
+    apply_craft_step,
+    calculate_craft_odds,
+    evaluate_crafted_item,
+    get_mod_pool,
+    list_craft_bases,
+)
 from app.item_compare import (
     SLOT_LABELS,
     active_weapon_slot,
@@ -2694,6 +2701,83 @@ async def restart_after_update_endpoint():
 async def update_on_close_endpoint():
     scheduled = schedule_update_on_close(app.version)
     return {"scheduled": scheduled}
+
+
+class CraftStepRequest(BaseModel):
+    state: dict[str, Any]
+    action: str
+    tier: Literal["normal", "greater", "perfect"] = "normal"
+    omens: list[str] = Field(default_factory=list)
+    essence_id: str | None = None
+    mod_id: str | None = None
+
+
+class CraftOddsRequest(BaseModel):
+    state: dict[str, Any]
+    action: str = "exalt"
+    target_groups: list[dict[str, Any]] = Field(default_factory=list)
+    min_ilvl: int = Field(default=1, ge=1, le=100)
+    tier: Literal["normal", "greater", "perfect"] = "normal"
+    omens: list[str] = Field(default_factory=list)
+    essence_id: str | None = None
+
+
+class CraftEvaluateRequest(BaseModel):
+    session_id: str
+    state: dict[str, Any]
+    slot: str | None = None
+
+
+@app.get("/api/craft/bases")
+async def craft_bases_endpoint():
+    return await asyncio.to_thread(list_craft_bases)
+
+
+@app.get("/api/craft/pool")
+async def craft_pool_endpoint(base: str = Query(..., min_length=1), ilvl: int = Query(default=82, ge=1, le=100)):
+    return await asyncio.to_thread(get_mod_pool, base, ilvl)
+
+
+@app.post("/api/craft/step")
+async def craft_step_endpoint(req: CraftStepRequest):
+    return await asyncio.to_thread(
+        apply_craft_step,
+        req.state,
+        req.action,
+        tier=req.tier,
+        omens=req.omens,
+        essence_id=req.essence_id,
+        mod_id=req.mod_id,
+    )
+
+
+@app.post("/api/craft/odds")
+async def craft_odds_endpoint(req: CraftOddsRequest):
+    return await asyncio.to_thread(
+        calculate_craft_odds,
+        req.state,
+        req.action,
+        req.target_groups,
+        min_ilvl=req.min_ilvl,
+        tier=req.tier,
+        omens=req.omens,
+        essence_id=req.essence_id,
+    )
+
+
+@app.post("/api/craft/evaluate")
+async def craft_evaluate_endpoint(req: CraftEvaluateRequest):
+    session = session_store.get_session(req.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    loaded = session.get("loaded_build") or {}
+    xml_text = read_build_xml(loaded.get("pob_xml_path"))
+    if not xml_text:
+        raise HTTPException(
+            status_code=400,
+            detail="No PoB2 build XML is loaded in this session. Sync or import a character first.",
+        )
+    return await asyncio.to_thread(evaluate_crafted_item, xml_text, pob_engine, req.state, slot=req.slot)
 
 
 # Serve static exported Next.js frontend when running as a single-server desktop app

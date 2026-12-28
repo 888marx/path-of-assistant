@@ -1356,3 +1356,207 @@ export async function deleteSquireItem(sessionId: string, slot?: string): Promis
   }
   return body;
 }
+
+// --- Offline Crafting Planner & Simulator ---
+
+export interface CraftBase {
+  id: string;
+  name: string;
+  type: string;
+  sub_type: string;
+  tags?: string[];
+  implicit: string;
+  req_level: number;
+  slot_hint: string;
+}
+
+export interface CraftMod {
+  id: string;
+  type: "Prefix" | "Suffix" | string;
+  affix: string;
+  text: string;
+  lines: string[];
+  level: number;
+  group: string;
+  mod_tags: string[];
+  weight: number;
+  source?: string;
+  tier?: number;
+}
+
+export interface CraftModGroup {
+  group: string;
+  type: "Prefix" | "Suffix" | string;
+  mod_tags: string[];
+  top_text: string;
+  max_level: number;
+  tiers: CraftMod[];
+}
+
+export interface CraftEssence {
+  id: string;
+  name: string;
+  type: string;
+  tier_level: number;
+  mod_id: string;
+  mod: CraftMod;
+}
+
+export interface CraftOmen {
+  id: string;
+  name: string;
+  applies_to: string;
+  effect: string;
+}
+
+export interface CraftItemState {
+  base_name: string;
+  ilvl: number;
+  quality: number;
+  rarity: "normal" | "magic" | "rare";
+  prefixes: CraftMod[];
+  suffixes: CraftMod[];
+  fractured_ids: string[];
+  history: string[];
+}
+
+export interface CraftBasesResponse {
+  available: boolean;
+  bases: CraftBase[];
+  message?: string;
+}
+
+export interface CraftPoolResponse {
+  available: boolean;
+  base: CraftBase | null;
+  ilvl: number;
+  prefixes: CraftModGroup[];
+  suffixes: CraftModGroup[];
+  essences: CraftEssence[];
+  omens: CraftOmen[];
+  weight_note: string;
+  message?: string;
+}
+
+export interface CraftStepResponse {
+  ok: boolean;
+  state: CraftItemState;
+  message: string;
+  note?: string;
+}
+
+export interface CraftOddsResponse {
+  ok: boolean;
+  matching_count: number;
+  pool_count: number;
+  p_hit: number;
+  expected_attempts: number | null;
+  attempts_50: number | null;
+  attempts_90: number | null;
+  weight_note: string;
+  message?: string;
+}
+
+export interface CraftEvaluateResultRow {
+  slot?: string;
+  replaces?: string;
+  verdict?: string;
+  dps_before?: number;
+  dps_after?: number;
+  dps_pct?: number;
+  ehp_before?: number;
+  ehp_after?: number;
+  ehp_pct?: number;
+  attributes_short?: Record<string, number>;
+  changes?: Record<string, number>;
+}
+
+export interface CraftEvaluateResponse {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  item_text: string;
+  tested_mods?: string[];
+  results?: CraftEvaluateResultRow[];
+  not_calculated?: string[];
+  note?: string;
+}
+
+export type CraftCurrencyTier = "normal" | "greater" | "perfect";
+
+export async function fetchCraftBases(): Promise<CraftBasesResponse> {
+  const res = await fetch(`${API_BASE}/api/craft/bases`);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not load crafting bases (${res.status})`);
+  }
+  return body;
+}
+
+export async function fetchCraftPool(base: string, ilvl = 82): Promise<CraftPoolResponse> {
+  const qs = `base=${encodeURIComponent(base)}&ilvl=${encodeURIComponent(String(ilvl))}`;
+  const res = await fetch(`${API_BASE}/api/craft/pool?${qs}`);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not load mod pool (${res.status})`);
+  }
+  return body;
+}
+
+export async function applyCraftStep(payload: {
+  state: CraftItemState;
+  action: string;
+  tier?: CraftCurrencyTier;
+  omens?: string[];
+  essence_id?: string | null;
+  mod_id?: string | null;
+}): Promise<CraftStepResponse> {
+  const res = await fetch(`${API_BASE}/api/craft/step`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Crafting step failed (${res.status})`);
+  }
+  return body;
+}
+
+export async function calculateCraftOdds(payload: {
+  state: CraftItemState;
+  action: string;
+  target_groups: Array<{ group: string; min_level?: number }>;
+  min_ilvl?: number;
+  tier?: CraftCurrencyTier;
+  omens?: string[];
+  essence_id?: string | null;
+}): Promise<CraftOddsResponse> {
+  const res = await fetch(`${API_BASE}/api/craft/odds`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Odds calculation failed (${res.status})`);
+  }
+  return body;
+}
+
+export async function evaluateCraftedItem(payload: {
+  session_id: string;
+  state: CraftItemState;
+  slot?: string | null;
+}): Promise<CraftEvaluateResponse> {
+  const res = await fetch(`${API_BASE}/api/craft/evaluate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `PoB2 evaluation failed (${res.status})`);
+  }
+  return body;
+}

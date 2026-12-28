@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Github,
   Globe,
+  Keyboard,
   Loader2,
   RefreshCw,
   RotateCw,
@@ -34,10 +35,19 @@ import {
   setCliModel,
   setCliProvider,
   setOpenInAppWindow,
+  setAutoSyncOnLevelUp,
   setPriceCheckEnabled,
   waitForServerRestart,
 } from "@/lib/settings";
 import { UI_LANGUAGES, useI18n } from "@/lib/i18n";
+import {
+  DEFAULT_CURRENCY_SHORTCUT,
+  SHORTCUT_UPDATED_EVENT,
+  formatKeyboardEventToCombo,
+  isReservedEditingShortcut,
+  loadCurrencyShortcut,
+  saveCurrencyShortcut,
+} from "@/lib/shortcuts";
 import { errorText } from "@/lib/translate";
 
 const IDLE_UPDATE: UpdateStatus = {
@@ -64,6 +74,54 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
   const [updating, setUpdating] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateResult | null>(null);
+  const [currencyShortcut, setCurrencyShortcut] = useState<string>(DEFAULT_CURRENCY_SHORTCUT);
+  const [recordingShortcut, setRecordingShortcut] = useState(false);
+  const [shortcutError, setShortcutError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setRecordingShortcut(false);
+      setShortcutError(null);
+      return;
+    }
+    setCurrencyShortcut(loadCurrencyShortcut());
+    const sync = () => setCurrencyShortcut(loadCurrencyShortcut());
+    window.addEventListener(SHORTCUT_UPDATED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(SHORTCUT_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!recordingShortcut) return;
+    document.body.dataset.recordingShortcut = "true";
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setRecordingShortcut(false);
+        setShortcutError(null);
+        return;
+      }
+      const combo = formatKeyboardEventToCombo(e);
+      if (!combo) return;
+      if (isReservedEditingShortcut(combo)) {
+        setShortcutError(`${combo} is reserved for editing.`);
+        return;
+      }
+      saveCurrencyShortcut(combo);
+      setCurrencyShortcut(combo);
+      setRecordingShortcut(false);
+      setShortcutError(null);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      delete document.body.dataset.recordingShortcut;
+    };
+  }, [recordingShortcut]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -192,6 +250,10 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
     if (settings) void save(() => setOpenInAppWindow(!settings.open_in_app_window));
   };
 
+  const handleToggleAutoSync = () => {
+    if (settings) void save(() => setAutoSyncOnLevelUp(!Boolean(settings.auto_sync_on_level_up)));
+  };
+
   const handleLanguageChange = async (next: UiLanguage) => {
     setSaving(true);
     setError(null);
@@ -206,21 +268,21 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
   };
 
   const cliSelectClass =
-    "w-[196px] shrink-0 rounded border border-[#4a2023] bg-[#160b0d] px-2.5 py-1.5 text-xs text-[#f3e9dc] transition hover:border-[#8f2929] focus:border-[#dfba78] focus:outline-none disabled:opacity-50";
+    "w-[196px] shrink-0 rounded border border-[#30303e] bg-[#181820] px-2.5 py-1.5 text-xs text-[#eae8e3] transition hover:border-[#a78bfa] focus:border-[#a78bfa] focus:outline-none disabled:opacity-50";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-[#4f2428] bg-[#0d0809] shadow-[0_24px_64px_rgba(0,0,0,0.88)]">
-        <div className="flex items-center justify-between border-b border-[#2a1618] px-5 py-4">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-[#33294d] bg-[#111116] shadow-[0_24px_64px_rgba(0,0,0,0.88)]">
+        <div className="flex items-center justify-between border-b border-[#22222a] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <Settings className="h-5 w-5 text-[#dfba78]" />
-            <h2 className="font-display text-base font-semibold text-[#f3e9dc]">
+            <Settings className="h-5 w-5 text-[#a78bfa]" />
+            <h2 className="font-display text-base font-semibold text-[#eae8e3]">
               {t("settings.title")}
             </h2>
           </div>
           <button
             onClick={onClose}
-            className="rounded p-1.5 text-[#9c8985] transition hover:bg-[#1d1012] hover:text-[#f3e9dc]"
+            className="rounded p-1.5 text-[#92919c] transition hover:bg-[#1d1012] hover:text-[#eae8e3]"
             aria-label={t("settings.close")}
           >
             <X className="h-5 w-5" />
@@ -229,17 +291,17 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
 
         <div className="space-y-4 p-5">
           {/* Interface Language */}
-          <div className="rounded border border-[#3a1e20] bg-[#090607] p-4">
+          <div className="rounded border border-[#282834] bg-[#0c0c10] p-4">
             <div className="flex items-center justify-between gap-4">
               <div>
                 <label
                   htmlFor="ui-language"
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#f3e9dc]"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#eae8e3]"
                 >
-                  <Globe className="h-4 w-4 text-[#dfba78]" />
+                  <Globe className="h-4 w-4 text-[#a78bfa]" />
                   {t("settings.language_title")}
                 </label>
-                <p className="mt-0.5 text-xs text-[#9c8985]">
+                <p className="mt-0.5 text-xs text-[#92919c]">
                   {t("settings.language_desc")}
                 </p>
               </div>
@@ -259,13 +321,13 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
             </div>
           </div>
           {cli && (
-            <div className="space-y-3 rounded border border-[#3a1e20] bg-[#090607] p-4">
+            <div className="space-y-3 rounded border border-[#282834] bg-[#0c0c10] p-4">
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <label htmlFor="cli-provider" className="text-sm font-semibold text-[#f3e9dc]">
+                  <label htmlFor="cli-provider" className="text-sm font-semibold text-[#eae8e3]">
                     {t("settings.ai_cli_title")}
                   </label>
-                  <p className="mt-0.5 text-xs text-[#9c8985]">
+                  <p className="mt-0.5 text-xs text-[#92919c]">
                     {t("settings.ai_cli_desc")}
                   </p>
                 </div>
@@ -285,10 +347,10 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
               </div>
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <label htmlFor="cli-fallback" className="text-sm font-semibold text-[#f3e9dc]">
+                  <label htmlFor="cli-fallback" className="text-sm font-semibold text-[#eae8e3]">
                     {t("settings.ai_cli_fallback")}
                   </label>
-                  <p className="mt-0.5 text-xs text-[#9c8985]">
+                  <p className="mt-0.5 text-xs text-[#92919c]">
                     {t("settings.ai_cli_fallback_desc")}
                   </p>
                 </div>
@@ -310,7 +372,7 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                 </select>
               </div>
               {(cli.provider === "claude" || cli.fallback === "claude") && !settings.api_keys?.claude?.key_end && (
-                <p className="text-[11px] leading-relaxed text-[#e9cf94]">
+                <p className="text-[11px] leading-relaxed text-[#c4b5fd]">
                   {t("settings.claude_terms")}
                 </p>
               )}
@@ -318,7 +380,7 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
           )}
 
           {cli && (
-            <div className="space-y-3 rounded border border-[#3a1e20] bg-[#090607] p-4">
+            <div className="space-y-3 rounded border border-[#282834] bg-[#0c0c10] p-4">
               {[cli.provider, cli.fallback].filter(Boolean).map((id) => {
                 const apiKey = settings.api_keys?.[id];
                 return (
@@ -357,18 +419,18 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
           )}
 
           {!settings && !error && (
-            <div className="flex items-center gap-2 text-xs text-[#9c8985]">
+            <div className="flex items-center gap-2 text-xs text-[#92919c]">
               <Loader2 className="h-4 w-4 animate-spin" />
               {t("settings.loading")}
             </div>
           )}
 
           {price && (
-            <div className="rounded border border-[#3a1e20] bg-[#090607] p-4">
+            <div className="rounded border border-[#282834] bg-[#0c0c10] p-4">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <div className="text-sm font-semibold text-[#f3e9dc]">{t("settings.price_title")}</div>
-                  <p className="mt-0.5 text-xs text-[#9c8985]">
+                  <div className="text-sm font-semibold text-[#eae8e3]">{t("settings.price_title")}</div>
+                  <p className="mt-0.5 text-xs text-[#92919c]">
                     {t("settings.price_desc")}
                   </p>
                 </div>
@@ -381,12 +443,12 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                   disabled={price.locked || saving}
                   className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition disabled:cursor-not-allowed disabled:opacity-50 ${
                     price.enabled
-                      ? "border-[#dfba78] bg-[#6e4a1f]"
-                      : "border-[#4a2225] bg-[#190e10]"
+                      ? "border-[#a78bfa] bg-[#6e4a1f]"
+                      : "border-[#30303e] bg-[#1a1a23]"
                   }`}
                 >
                   <span
-                    className={`absolute top-0.5 rounded-full bg-[#f3dca4] transition-all ${
+                    className={`absolute top-0.5 rounded-full bg-[#c4b5fd] transition-all ${
                       price.enabled ? "left-[22px]" : "left-0.5"
                     }`}
                     style={{ height: 18, width: 18 }}
@@ -394,8 +456,8 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                 </button>
               </div>
 
-              <div className="mt-3 flex gap-2 rounded border border-[#7a5a1e]/60 bg-[#1c1508] px-3 py-2.5 text-xs leading-relaxed text-[#e9cf94]">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#dfba78]" />
+              <div className="mt-3 flex gap-2 rounded border border-[#5b408c]/60 bg-[#1a1526] px-3 py-2.5 text-xs leading-relaxed text-[#c4b5fd]">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#a78bfa]" />
                 <div>
                   <span className="font-semibold">{t("settings.risk")} </span>
                   {ts(price.risk_note)}
@@ -413,13 +475,13 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
           )}
 
           {settings && (
-            <div className="rounded border border-[#3a1e20] bg-[#090607] p-4">
+            <div className="rounded border border-[#282834] bg-[#0c0c10] p-4">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <div className="text-sm font-semibold text-[#f3e9dc]">
+                  <div className="text-sm font-semibold text-[#eae8e3]">
                     {t("settings.window_label")}
                   </div>
-                  <p className="mt-0.5 text-xs text-[#9c8985]">
+                  <p className="mt-0.5 text-xs text-[#92919c]">
                     {t("settings.window_desc")}
                   </p>
                 </div>
@@ -432,12 +494,12 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                   disabled={saving}
                   className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition disabled:cursor-not-allowed disabled:opacity-50 ${
                     settings.open_in_app_window
-                      ? "border-[#dfba78] bg-[#6e4a1f]"
-                      : "border-[#4a2225] bg-[#190e10]"
+                      ? "border-[#a78bfa] bg-[#6e4a1f]"
+                      : "border-[#30303e] bg-[#1a1a23]"
                   }`}
                 >
                   <span
-                    className={`absolute top-0.5 rounded-full bg-[#f3dca4] transition-all ${
+                    className={`absolute top-0.5 rounded-full bg-[#c4b5fd] transition-all ${
                       settings.open_in_app_window ? "left-[22px]" : "left-0.5"
                     }`}
                     style={{ height: 18, width: 18 }}
@@ -451,17 +513,110 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
 
           <PoeAccountPanel />
 
+          {settings && (
+            <div className="flex items-start justify-between gap-4 rounded border border-[#282834] bg-[#0c0c10] p-4">
+              <div>
+                <div className="text-sm font-semibold text-[#eae8e3]">
+                  Auto-sync character on level-up
+                </div>
+                <p className="mt-0.5 text-xs text-[#92919c]">
+                  Automatically re-import your active PoE 2 character when a level-up appears in Client.txt (requires PoE sign-in, 60s cooldown).
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(settings.auto_sync_on_level_up)}
+                aria-label="Auto-sync character on level-up"
+                onClick={handleToggleAutoSync}
+                disabled={saving}
+                className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  settings.auto_sync_on_level_up
+                    ? "border-[#8b5cf6] bg-[#5b38b2]"
+                    : "border-[#30303e] bg-[#1a1a23]"
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 rounded-full bg-[#eae8e3] transition-all ${
+                    settings.auto_sync_on_level_up ? "left-[22px]" : "left-0.5"
+                  }`}
+                  style={{ height: 18, width: 18 }}
+                />
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-2 rounded border border-[#282834] bg-[#0c0c10] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#eae8e3]">
+                  <Keyboard className="h-4 w-4 text-[#a78bfa]" />
+                  Quick Currency Tab Shortcut
+                </div>
+                <p className="mt-0.5 text-xs text-[#92919c]">
+                  Jump straight to the Currency tab and focus search from anywhere in the app.
+                </p>
+              </div>
+              <span className="rounded border border-[#3d2d5c] bg-[#1b1629] px-2.5 py-1 text-xs font-semibold text-[#c4b5fd]">
+                {recordingShortcut ? "Press keys... (Esc)" : currencyShortcut || "Disabled"}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShortcutError(null);
+                  setRecordingShortcut((v) => !v);
+                }}
+                className={`rounded border px-2.5 py-1 text-xs font-medium transition ${
+                  recordingShortcut
+                    ? "border-[#a78bfa] bg-[#2a1f45] text-[#ede9fe]"
+                    : "border-[#4c3575] bg-[#1b1629] text-[#c4b5fd] hover:border-[#8b5cf6]"
+                }`}
+              >
+                {recordingShortcut ? "Cancel" : "Change"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecordingShortcut(false);
+                  setShortcutError(null);
+                  saveCurrencyShortcut(DEFAULT_CURRENCY_SHORTCUT);
+                  setCurrencyShortcut(DEFAULT_CURRENCY_SHORTCUT);
+                }}
+                className="rounded border border-[#30303e] bg-[#181820] px-2.5 py-1 text-xs text-[#d5d4dc] transition hover:border-[#8b5cf6]"
+              >
+                Reset ({DEFAULT_CURRENCY_SHORTCUT})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecordingShortcut(false);
+                  setShortcutError(null);
+                  saveCurrencyShortcut("");
+                  setCurrencyShortcut("");
+                }}
+                className="rounded border border-[#30303e] bg-[#181820] px-2.5 py-1 text-xs text-[#92919c] transition hover:border-rose-500/60 hover:text-rose-300"
+              >
+                Disable
+              </button>
+            </div>
+            {shortcutError && (
+              <div className="text-[11px] text-rose-300">{shortcutError}</div>
+            )}
+          </div>
+
           {error && (
-            <div className="rounded border border-[#8f2929]/60 bg-[#240d0f] px-3 py-2 text-xs text-[#f2a7a7]">
+            <div className="rounded border border-[#a78bfa]/60 bg-[#240d0f] px-3 py-2 text-xs text-[#f2a7a7]">
               {error}
             </div>
           )}
         </div>
 
-        <div className="space-y-2 border-t border-[#2a1618] px-5 py-3">
+        <div className="space-y-2 border-t border-[#22222a] px-5 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-              <span className="text-[#9c8985]">
+              <span className="text-[#92919c]">
                 Path of Assistant{currentVersion ? ` v${currentVersion}` : ""}
               </span>
               {updateStatus.state === "checking" && (
@@ -481,14 +636,14 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                   href={updateStatus.release_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded border border-[#7a5a1e]/70 bg-[#1c1508] px-1.5 py-0.5 text-[11px] font-medium text-[#e9cf94] transition hover:border-[#dfba78]"
+                  className="inline-flex items-center gap-1 rounded border border-[#5b408c]/70 bg-[#1a1526] px-1.5 py-0.5 text-[11px] font-medium text-[#c4b5fd] transition hover:border-[#a78bfa]"
                 >
                   {t("settings.available", { version: updateStatus.latest })}
                   <ExternalLink className="h-2.5 w-2.5" />
                 </a>
               )}
               {updateStatus.state === "restart_pending" && (
-                <span className="text-[#e9cf94]">
+                <span className="text-[#c4b5fd]">
                   {updateStatus.latest ? `v${updateStatus.latest} · ` : ""}
                   {t("settings.restart_to_finish")}
                 </span>
@@ -504,7 +659,7 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                   type="button"
                   onClick={handleUpdate}
                   disabled={updating}
-                  className="inline-flex items-center gap-1 rounded border border-[#dfba78]/80 bg-[#6e4a1f] px-2 py-1 text-[11px] font-semibold text-[#f3e9dc] transition hover:bg-[#845a25] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-1 rounded border border-[#a78bfa]/80 bg-[#6e4a1f] px-2 py-1 text-[11px] font-semibold text-[#eae8e3] transition hover:bg-[#845a25] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {updating ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -519,7 +674,7 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                   type="button"
                   onClick={handleRestart}
                   disabled={restarting || updating}
-                  className="inline-flex items-center gap-1 rounded border border-[#dfba78]/80 bg-[#6e4a1f] px-2 py-1 text-[11px] font-semibold text-[#f3e9dc] transition hover:bg-[#845a25] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-1 rounded border border-[#a78bfa]/80 bg-[#6e4a1f] px-2 py-1 text-[11px] font-semibold text-[#eae8e3] transition hover:bg-[#845a25] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {restarting ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -535,7 +690,7 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                 disabled={updateStatus.state === "checking" || updating || restarting}
                 title={t("settings.check_updates")}
                 aria-label={t("settings.check_updates")}
-                className="inline-flex items-center gap-1 text-xs text-[#9c8985] transition hover:text-[#dfba78] disabled:opacity-50"
+                className="inline-flex items-center gap-1 text-xs text-[#92919c] transition hover:text-[#a78bfa] disabled:opacity-50"
               >
                 <RefreshCw
                   className={`h-3 w-3 ${updateStatus.state === "checking" ? "animate-spin" : ""}`}
@@ -546,7 +701,7 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                 href={GITHUB_REPO_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#dfba78] transition hover:text-[#f3dca4]"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#a78bfa] transition hover:text-[#c4b5fd]"
               >
                 <Github className="h-3.5 w-3.5" />
                 GitHub
@@ -560,12 +715,12 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
               className={`rounded border px-3 py-2 text-[11px] leading-relaxed ${
                 updateResult.status === "updated" || updateResult.status === "up_to_date"
                   ? "border-emerald-800/60 bg-emerald-950/30 text-emerald-200"
-                  : "border-[#8f2929]/60 bg-[#240d0f] text-[#f2a7a7]"
+                  : "border-[#a78bfa]/60 bg-[#240d0f] text-[#f2a7a7]"
               }`}
             >
               <div>{ts(updateResult.message)}</div>
               {updateResult.warnings.map((w) => (
-                <div key={w} className="mt-1 text-[#e9cf94]">
+                <div key={w} className="mt-1 text-[#c4b5fd]">
                   {ts(w)}
                 </div>
               ))}
@@ -574,7 +729,7 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                   href={updateResult.release_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-1 inline-flex items-center gap-1 font-medium text-[#dfba78] underline underline-offset-2 hover:text-[#f3dca4]"
+                  className="mt-1 inline-flex items-center gap-1 font-medium text-[#a78bfa] underline underline-offset-2 hover:text-[#c4b5fd]"
                 >
                   {t("settings.release_page")}
                   <ExternalLink className="h-2.5 w-2.5" />

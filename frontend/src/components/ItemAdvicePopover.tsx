@@ -83,7 +83,7 @@ function ReplaceCard({ upgrade }: { upgrade: ItemUpgrade }) {
             target="_blank"
             rel="noopener noreferrer"
             title={t("trade.by_mods")}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#6b5230] px-3 py-1.5 font-medium text-[#ecc987] transition hover:border-[#dfba78]"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#6b5230] px-3 py-1.5 font-medium text-[#ecc987] transition hover:border-[#a78bfa]"
           >
             {t("advice.find")}
             <ExternalLink className="h-3.5 w-3.5" />
@@ -250,7 +250,7 @@ export default function ItemAdvicePopover(props: ItemAdvicePopoverProps) {
           <button
             type="button"
             onClick={() => void suggest()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#6b5230] bg-[#18110a] px-3 py-1.5 font-medium text-[#ecc987] transition hover:border-[#dfba78]"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#6b5230] bg-[#181324] px-3 py-1.5 font-medium text-[#ecc987] transition hover:border-[#a78bfa]"
           >
             <Sparkles className="h-3.5 w-3.5" /> {t("advice.suggest")}
           </button>

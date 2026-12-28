@@ -39,6 +39,7 @@ export interface AppSettings {
   cli: CliSetting;
   trade_price_check: PriceCheckSetting;
   open_in_app_window: boolean;
+  auto_sync_on_level_up?: boolean;
   /** One entry per CLI; absent until the server restarts after an update */
   api_keys?: Record<string, ApiKeySetting>;
   ui_language?: UiLanguage;
@@ -290,6 +291,9 @@ export const setPriceCheckEnabled = (enabled: boolean) =>
 
 export const setOpenInAppWindow = (enabled: boolean) =>
   saveSettings({ open_in_app_window: enabled });
+
+export const setAutoSyncOnLevelUp = (enabled: boolean) =>
+  saveSettings({ auto_sync_on_level_up: enabled });
 
 export const setUiLanguage = (ui_language: UiLanguage) =>
   saveSettings({ ui_language });

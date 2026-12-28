@@ -65,6 +65,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.passive_tree import get_passive_tree
+from app.poe_ninja import (
+    ALLOWED_TYPES as POE_NINJA_TYPES,
+    fetch_poe_ninja_overview,
+    search_poe_ninja_all,
+)
 from app.pob_details import build_section
 from app.pob_engine import pob_engine
 from app.pob_gems import search_gems
@@ -273,6 +278,16 @@ def main() -> None:
     p_eq.add_argument("--slot", default=None, help="Only when the item fits two slots: left / right (ring)")
     p_eq.add_argument("--api", default=None, help="Path of Assistant server address (default http://127.0.0.1:8765)")
 
+    p_cr = sub.add_parser(
+        "currency-rates",
+        help="Live PoE 2 economy prices from poe.ninja (all 24 General, Equipment & Atlas categories)",
+    )
+    p_cr.add_argument("--type", default="Currency", choices=list(POE_NINJA_TYPES) + ["All"])
+    p_cr.add_argument("--all-categories", action="store_true", help="Search across all 24 categories")
+    p_cr.add_argument("--league", default=None, help="PoE 2 league name or slug (defaults to active indexed league)")
+    p_cr.add_argument("--query", default=None, help="Optional substring filter on item name/id/category/base")
+    p_cr.add_argument("--limit", type=int, default=25, help="Maximum number of items to return")
+
     args = parser.parse_args()
 
     if args.cmd == "wiki-search":
@@ -439,6 +454,23 @@ def main() -> None:
         )
     elif args.cmd == "equip-compared":
         out = equip_last_compared(args.session, slot=args.slot, api_base=args.api)
+    elif args.cmd == "currency-rates":
+        if args.all_categories or args.type == "All":
+            if not args.query:
+                out = {"ok": False, "error": "empty_query", "message": "Provide --query when using --all-categories."}
+            else:
+                out = asyncio.run(
+                    search_poe_ninja_all(query=args.query, league=args.league, limit=args.limit)
+                )
+        else:
+            out = asyncio.run(
+                fetch_poe_ninja_overview(
+                    overview_type=args.type,
+                    league=args.league,
+                    query=args.query,
+                    limit=args.limit,
+                )
+            )
     else:
         out = {"error": "Unknown command"}
 

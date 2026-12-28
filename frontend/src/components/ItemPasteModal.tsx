@@ -101,22 +101,22 @@ export default function ItemPasteModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-[#4f2428] bg-[#0d0809] shadow-[0_24px_64px_rgba(0,0,0,0.88)]">
-        <div className="flex items-center justify-between border-b border-[#2a1618] px-5 py-4">
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-[#33294d] bg-[#111116] shadow-[0_24px_64px_rgba(0,0,0,0.88)]">
+        <div className="flex items-center justify-between border-b border-[#22222a] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <ClipboardPaste className="h-5 w-5 text-[#dfba78]" />
+            <ClipboardPaste className="h-5 w-5 text-[#a78bfa]" />
             <div>
-              <h2 className="font-display text-base font-semibold text-[#f3e9dc]">
+              <h2 className="font-display text-base font-semibold text-[#eae8e3]">
                 {t("paste.title")}
               </h2>
-              <p className="text-xs text-[#9c8985]">
+              <p className="text-xs text-[#92919c]">
                 {t("paste.body")}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="rounded p-1.5 text-[#9c8985] transition hover:bg-[#1d1012] hover:text-[#f3e9dc]"
+            className="rounded p-1.5 text-[#92919c] transition hover:bg-[#1d1012] hover:text-[#eae8e3]"
             aria-label={t("settings.close")}
           >
             <X className="h-5 w-5" />
@@ -136,18 +136,18 @@ export default function ItemPasteModal({
             }}
             rows={8}
             placeholder={`Item Class: Bows\nRarity: Rare\nStorm Song\nDualstring Bow\n--------\nPhysical Damage: 80-160 (augmented)\nAttacks per Second: 1.50\n...`}
-            className="w-full rounded border border-[#3a1e20] bg-[#070506] p-3 font-mono text-xs text-[#e6ddd4] placeholder:text-[#695552] focus:border-[#9a2c2c] focus:outline-none"
+            className="w-full rounded border border-[#282834] bg-[#0c0c10] p-3 font-mono text-xs text-[#e6ddd4] placeholder:text-[#695552] focus:border-[#8b5cf6] focus:outline-none"
           />
 
           {error && (
-            <div className="rounded border border-[#8f2929]/60 bg-[#240d0f] px-3 py-2 text-xs text-[#f2a7a7]">
+            <div className="rounded border border-[#8b5cf6]/60 bg-[#240d0f] px-3 py-2 text-xs text-[#f2a7a7]">
               {error}
             </div>
           )}
 
           {parsed && parsed.length > 0 && !comparison && (
-            <div className="space-y-2.5 rounded border border-[#4a2225] bg-[#090607] p-3.5">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-[#dfba78]">
+            <div className="space-y-2.5 rounded border border-[#30303e] bg-[#0c0c10] p-3.5">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[#a78bfa]">
                 <Check className="h-4 w-4" />
                 {t("paste.computed", { n: parsed.length })}
               </div>
@@ -155,9 +155,9 @@ export default function ItemPasteModal({
                 {parsed.map((item, idx) => (
                   <div
                     key={idx}
-                    className="rounded border border-[#331a1c] bg-[#120a0b] p-3 text-xs"
+                    className="rounded border border-[#331a1c] bg-[#141418] p-3 text-xs"
                   >
-                    <div className="font-semibold text-[#dfba78]">
+                    <div className="font-semibold text-[#a78bfa]">
                       {locName(item.name || item.base_type || "")}
                     </div>
                     <div className="text-[#9e8c88]">
@@ -173,7 +173,7 @@ export default function ItemPasteModal({
                       </div>
                     )}
                     {item.resistances && (
-                      <div className="mt-1.5 font-mono text-[11px] text-[#dfba78]">
+                      <div className="mt-1.5 font-mono text-[11px] text-[#a78bfa]">
                         {t("paste.total_res", { n: item.resistances.total_elemental_res ?? 0 })}
                       </div>
                     )}
@@ -216,7 +216,7 @@ export default function ItemPasteModal({
               type="button"
               onClick={() => handlePreview()}
               disabled={loading || !rawText.trim()}
-              className="inline-flex items-center gap-1.5 rounded border border-[#4a2225] bg-[#190e10] px-3.5 py-2 text-xs font-medium text-[#dfba78] transition hover:border-[#9a2c2c] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded border border-[#30303e] bg-[#1a1a23] px-3.5 py-2 text-xs font-medium text-[#a78bfa] transition hover:border-[#8b5cf6] disabled:opacity-50"
             >
               <Calculator className="h-3.5 w-3.5" />
               {t(loading ? "paste.calculating" : buildSessionId ? "paste.compare" : "paste.preview")}

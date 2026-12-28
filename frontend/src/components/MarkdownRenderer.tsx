@@ -83,8 +83,8 @@ function actionStyles(action: PassiveNodeAction, isPinned: boolean): string {
       : "text-slate-200 decoration-slate-400/70 hover:bg-slate-400/15 hover:text-white";
   }
   return isPinned
-    ? "bg-[#dfba78]/20 text-[#f8e3b0] decoration-[#dfba78]"
-    : "text-[#f0d290] decoration-[#dfba78]/65 hover:bg-[#dfba78]/15 hover:text-[#fae6b6]";
+    ? "bg-[#a78bfa]/20 text-[#f8e3b0] decoration-[#a78bfa]"
+    : "text-[#f0d290] decoration-[#a78bfa]/65 hover:bg-[#a78bfa]/15 hover:text-[#fae6b6]";
 }
 
 function actionDot(action: PassiveNodeAction): string {

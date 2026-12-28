@@ -151,7 +151,7 @@ export default function ItemHoverCard({ item, rating, box, board }: ItemHoverCar
     <div
       ref={ref}
       role="tooltip"
-      className="pointer-events-none fixed z-[60] space-y-2.5 rounded-lg border border-[#3a2a1a] bg-[#0a0708] p-3.5 text-[12px] leading-relaxed shadow-[0_18px_48px_rgba(0,0,0,0.82)]"
+      className="pointer-events-none fixed z-[60] space-y-2.5 rounded-lg border border-[#343442] bg-[#0d0d12] p-3.5 text-[12px] leading-relaxed shadow-[0_18px_48px_rgba(0,0,0,0.82)]"
       style={{ left: cardLeft(box, board), top, width: CARD_WIDTH }}
     >
       <div className="flex items-start justify-between gap-3">
@@ -225,9 +225,37 @@ function RatingDetails({
   locStat: (s: string) => string;
 }) {
   const { t, ts } = useI18n();
+  const hasWhy = Boolean(item.explanation || item.guide_note || (item.synergies && item.synergies.length > 0));
   return (
-    <div className="space-y-2.5 border-t border-[#2c1d16] pt-2.5 text-[11px]">
-      <div className="text-[#c3b092]">
+    <div className="space-y-2.5 border-t border-[#262632] pt-2.5 text-[11px]">
+      {hasWhy && (
+        <div className="space-y-1.5">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-[#a78bfa]">
+            {item.rating ? `Why it's rated ${ts(item.rating)}` : "Rating breakdown"}
+          </div>
+          {item.explanation && (
+            <div className="leading-snug text-[#d4d2dc]">{item.explanation}</div>
+          )}
+          {item.guide_note && (
+            <div className="text-[10.5px] font-medium text-[#c4b5fd]">{item.guide_note}</div>
+          )}
+          {item.synergies && item.synergies.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              <span className="text-[9.5px] text-[#8a8994]">Tree synergy:</span>
+              {item.synergies.map((theme) => (
+                <span
+                  key={theme}
+                  className="rounded border border-[#3d2d5c] bg-[#1b1629] px-1.5 py-px text-[9.5px] font-medium text-[#c4b5fd]"
+                >
+                  {theme}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className={hasWhy ? "border-t border-[#22222a] pt-2 text-[#a8a7b4]" : "text-[#c3b092]"}>
         {item.reasons.map((reason) => (
           <div key={reason}>{ts(reason, (line) => line.split(" / ").map(locStat).join(" / "))}</div>
         ))}

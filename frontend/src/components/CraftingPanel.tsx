@@ -7,14 +7,17 @@ import {
   ChevronRight,
   Copy,
   Crosshair,
+  ExternalLink,
   FlaskConical,
   Hammer,
   Loader2,
   Lock,
+  MessageSquare,
   Plus,
   RotateCcw,
   Search,
   Sparkles,
+  Swords,
   X,
 } from "lucide-react";
 import {
@@ -28,17 +31,23 @@ import {
   CraftPoolResponse,
   MobalyticsBuild,
   MobalyticsVariant,
+  OverlayLocalChangeResponse,
+  PoeNinjaCurrencyOverview,
   applyCraftStep,
   calculateCraftOdds,
+  equipOverlayItem,
   evaluateCraftedItem,
   fetchCraftBases,
   fetchCraftPool,
+  fetchPoeNinjaCurrency,
 } from "@/lib/api";
 
 interface CraftingPanelProps {
   sessionId: string | null;
   build: MobalyticsBuild | null;
   activeVariant: MobalyticsVariant | null;
+  onAskAssistant?: (prompt: string) => void;
+  onEquipped?: (res: OverlayLocalChangeResponse) => void;
 }
 
 const CURRENCY_ACTIONS: Array<{ id: string; label: string; hint: string }> = [
@@ -97,7 +106,7 @@ function fmtPct(value: number | undefined | null): string {
 }
 
 function rarityHeaderClass(rarity: CraftItemState["rarity"]): string {
-  if (rarity === "rare") return "border-[#b59445]/70 bg-[#241b0b] text-[#f6d97e]";
+  if (rarity === "rare") return "border-[#7c3aed]/70 bg-[#1f1830] text-[#d8b4fe]";
   if (rarity === "magic") return "border-[#4b6fa8]/70 bg-[#0d1624] text-[#92bbff]";
   return "border-[#4d4642]/70 bg-[#171514] text-[#d9d2cc]";
 }
@@ -120,13 +129,13 @@ function ModGroupList({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   return (
-    <div className="flex min-w-0 flex-col rounded border border-[#2f181a] bg-[#0b0708]">
-      <div className="flex items-center justify-between border-b border-[#2c1517] px-2.5 py-1.5">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#dfba78]">
+    <div className="flex min-w-0 flex-col rounded border border-[#24242e] bg-[#101015]">
+      <div className="flex items-center justify-between border-b border-[#22222a] px-2.5 py-1.5">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#a78bfa]">
           {title} ({groups.length})
         </span>
       </div>
-      <div className="max-h-[340px] divide-y divide-[#1f1012] overflow-y-auto">
+      <div className="max-h-[340px] divide-y divide-[#1d1d26] overflow-y-auto">
         {groups.length === 0 ? (
           <div className="px-3 py-4 text-center text-[11px] text-[#7a6462]">
             No matching modifiers.
@@ -143,7 +152,7 @@ function ModGroupList({
                   <button
                     type="button"
                     onClick={() => setExpanded((p) => ({ ...p, [grp.group]: !p[grp.group] }))}
-                    className="mt-0.5 shrink-0 text-[#8f7673] hover:text-[#f3dca4]"
+                    className="mt-0.5 shrink-0 text-[#8f7673] hover:text-[#c4b5fd]"
                     title="Show tiers"
                   >
                     {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
@@ -170,8 +179,8 @@ function ModGroupList({
                     onClick={() => onToggleTarget(grp.group)}
                     className={`shrink-0 rounded border p-1 transition ${
                       isTargeted
-                        ? "border-[#e2b66d] bg-[#2a1d0b] text-[#f6d97e]"
-                        : "border-[#361d1f] bg-[#140b0c] text-[#8a7572] hover:border-[#8f6f3b] hover:text-[#f3dca4]"
+                        ? "border-[#a78bfa] bg-[#261d3d] text-[#d8b4fe]"
+                        : "border-[#282834] bg-[#15151b] text-[#82818c] hover:border-[#6d28d9] hover:text-[#c4b5fd]"
                     }`}
                     title={isTargeted ? "Remove from hit-odds target" : "Track in hit-odds calculator"}
                   >
@@ -182,7 +191,7 @@ function ModGroupList({
                       type="button"
                       disabled={alreadyOnItem}
                       onClick={() => onAddMod(topMod)}
-                      className="shrink-0 rounded border border-[#361d1f] bg-[#140b0c] p-1 text-[#c9b29a] transition hover:border-[#dfba78] hover:text-[#f6d97e] disabled:opacity-35"
+                      className="shrink-0 rounded border border-[#282834] bg-[#15151b] p-1 text-[#c9b29a] transition hover:border-[#a78bfa] hover:text-[#d8b4fe] disabled:opacity-35"
                       title={alreadyOnItem ? "Already on item" : `Add T1 (${topMod.text})`}
                     >
                       <Plus className="h-3 w-3" />
@@ -194,10 +203,10 @@ function ModGroupList({
                     {grp.tiers.map((tierMod) => (
                       <div
                         key={tierMod.id}
-                        className="flex items-center justify-between gap-2 rounded border border-[#241315] bg-[#12090a] px-2 py-1 text-[10px]"
+                        className="flex items-center justify-between gap-2 rounded border border-[#22222a] bg-[#14141a] px-2 py-1 text-[10px]"
                       >
                         <div className="min-w-0 flex-1">
-                          <span className="mr-1.5 font-semibold text-[#dfba78]">T{tierMod.tier}</span>
+                          <span className="mr-1.5 font-semibold text-[#a78bfa]">T{tierMod.tier}</span>
                           <span className="mr-1.5 text-[#8a7370]">L{tierMod.level}</span>
                           <span className="text-[#dfd3c7]">{tierMod.text.replace(/\n/g, " / ")}</span>
                         </div>
@@ -205,7 +214,7 @@ function ModGroupList({
                           type="button"
                           disabled={alreadyOnItem}
                           onClick={() => onAddMod(tierMod)}
-                          className="shrink-0 rounded border border-[#3a1f21] bg-[#1a0d0f] px-1.5 py-0.5 text-[10px] text-[#dfba78] hover:border-[#dfba78] disabled:opacity-35"
+                          className="shrink-0 rounded border border-[#282834] bg-[#1a0d0f] px-1.5 py-0.5 text-[10px] text-[#a78bfa] hover:border-[#a78bfa] disabled:opacity-35"
                           title="Add this tier to item"
                         >
                           +
@@ -223,7 +232,13 @@ function ModGroupList({
   );
 }
 
-export default function CraftingPanel({ sessionId, build, activeVariant }: CraftingPanelProps) {
+export default function CraftingPanel({
+  sessionId,
+  build,
+  activeVariant,
+  onAskAssistant,
+  onEquipped,
+}: CraftingPanelProps) {
   const [bases, setBases] = useState<CraftBase[]>([]);
   const [basesLoading, setBasesLoading] = useState(true);
   const [basesError, setBasesError] = useState<string | null>(null);
@@ -253,6 +268,24 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
   const [evaluating, setEvaluating] = useState(false);
   const [evalResult, setEvalResult] = useState<CraftEvaluateResponse | null>(null);
   const [copiedText, setCopiedText] = useState(false);
+  const [equipping, setEquipping] = useState(false);
+  const [equipNotice, setEquipNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [economy, setEconomy] = useState<PoeNinjaCurrencyOverview | null>(null);
+
+  // Load live poe.ninja PoE 2 currency rates once (silent fallback if offline)
+  useEffect(() => {
+    let active = true;
+    fetchPoeNinjaCurrency({ type: "Currency", limit: 25 })
+      .then((res) => {
+        if (active && res?.ok) setEconomy(res);
+      })
+      .catch(() => {
+        // Silent fallback when offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Load craftable bases once
   useEffect(() => {
@@ -474,10 +507,65 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
     }
   };
 
+  const buildCraftPrompt = () => {
+    const currentMods = [...itemState.prefixes, ...itemState.suffixes]
+      .map((m) => `${m.type[0]}${m.tier ? `T${m.tier}` : ""}: ${m.text.replace(/\n/g, " / ")}`)
+      .join("; ");
+    const fracturedNames = [...itemState.prefixes, ...itemState.suffixes]
+      .filter((m) => itemState.fractured_ids.includes(m.id))
+      .map((m) => m.text.replace(/\n/g, " / "));
+    const parts = [
+      `Give me the cheapest step-by-step PoE 2 crafting path for a ${selectedBaseName} (iLvl ${ilvl}).`,
+    ];
+    if (currentMods) parts.push(`Current mods: ${currentMods}.`);
+    if (fracturedNames.length > 0) parts.push(`Fractured/locked: ${fracturedNames.join(", ")}.`);
+    if (targetGroups.length > 0) parts.push(`Target mod groups: ${targetGroups.join(", ")}.`);
+    if (economy?.ok && economy.core_rates && economy.core_rates.divine_to_exalted > 0) {
+      parts.push(
+        `Live poe.ninja rates (${economy.league || "PoE 2"}): 1 Divine = ${economy.core_rates.divine_to_exalted} Exalted, 1 Chaos = ${economy.core_rates.chaos_to_exalted} Exalted.`
+      );
+    }
+    parts.push("Include Essences, Omens, Exalts, Chaos/Whittling, and Desecration steps in order.");
+    return parts.join(" ");
+  };
+
+  const handleEquipCrafted = async () => {
+    if (!sessionId || !selectedBaseName || equipping) return;
+    const modCount = itemState.prefixes.length + itemState.suffixes.length;
+    if (modCount === 0) return;
+    setEquipping(true);
+    setEquipNotice(null);
+    try {
+      let itemText = evalResult?.item_text || "";
+      if (!itemText) {
+        const res = await evaluateCraftedItem({
+          session_id: sessionId,
+          state: { ...itemState, base_name: selectedBaseName, ilvl, quality },
+          slot: selectedSlot,
+        });
+        setEvalResult(res);
+        itemText = res.item_text;
+      }
+      if (!itemText) throw new Error("Could not format crafted item text.");
+      const equipRes = await equipOverlayItem(sessionId, itemText, selectedSlot || "Weapon 1");
+      if (onEquipped) {
+        onEquipped(equipRes);
+      }
+      setEquipNotice({ ok: true, text: "Equipped in build — undo anytime from the toolbar." });
+    } catch (err) {
+      setEquipNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : "Could not equip crafted item.",
+      });
+    } finally {
+      setEquipping(false);
+    }
+  };
+
   if (basesLoading) {
     return (
       <div className="flex h-full items-center justify-center py-16 text-xs text-[#b8a59f]">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#dfba78]" />
+        <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#a78bfa]" />
         Loading local PoB2 crafting tables...
       </div>
     );
@@ -485,9 +573,9 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
 
   if (basesError || unavailableMsg) {
     return (
-      <div className="mx-auto my-10 max-w-md rounded border border-[#5a2428] bg-[#140a0b] p-5 text-center">
-        <Hammer className="mx-auto mb-2 h-6 w-6 text-[#dfba78]" />
-        <h3 className="font-display text-sm font-semibold text-[#f3dca4]">
+      <div className="mx-auto my-10 max-w-md rounded border border-[#343442] bg-[#141418] p-5 text-center">
+        <Hammer className="mx-auto mb-2 h-6 w-6 text-[#a78bfa]" />
+        <h3 className="font-display text-sm font-semibold text-[#c4b5fd]">
           Offline Crafting Unavailable
         </h3>
         <p className="mt-1.5 text-xs text-[#a9928d]">
@@ -502,23 +590,23 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
   const fracturedSet = new Set(itemState.fractured_ids);
 
   return (
-    <div className="mx-auto flex w-full max-w-[640px] flex-col gap-3 pb-6">
+    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 pb-6">
       {/* Base & Item Controls */}
-      <div className="space-y-2 rounded border border-[#34191b] bg-[#0e0809] p-3">
+      <div className="space-y-2 rounded border border-[#262631] bg-[#121218] p-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[160px] flex-1">
-            <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-[#7f6365]" />
+            <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-[#7a7984]" />
             <input
               value={baseSearch}
               onChange={(e) => setBaseSearch(e.target.value)}
               placeholder="Filter bases (e.g. bow, ring, cuirass)..."
-              className="w-full rounded border border-[#3a1c1e] bg-[#090506] py-1.5 pl-7 pr-2 text-xs text-[#f0e5d8] placeholder:text-[#6e5658] focus:border-[#dfba78] focus:outline-none"
+              className="w-full rounded border border-[#282834] bg-[#0c0c10] py-1.5 pl-7 pr-2 text-xs text-[#e6e4df] placeholder:text-[#6e6e7a] focus:border-[#a78bfa] focus:outline-none"
             />
           </div>
           <select
             value={selectedBaseName}
             onChange={(e) => handleSelectBase(e.target.value)}
-            className="min-w-[180px] flex-1 rounded border border-[#3a1c1e] bg-[#090506] px-2 py-1.5 text-xs text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none"
+            className="min-w-[180px] flex-1 rounded border border-[#282834] bg-[#0c0c10] px-2 py-1.5 text-xs text-[#eae8e3] focus:border-[#a78bfa] focus:outline-none"
           >
             {filteredBases.map((b) => (
               <option key={b.id} value={b.name}>
@@ -539,7 +627,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
                 handleSelectBase(picked.base_type, pobSlot);
                 e.target.value = "";
               }}
-              className="min-w-[170px] flex-1 rounded border border-[#3a1c1e] bg-[#140b0c] px-2 py-1 text-[11px] text-[#dfba78] focus:border-[#dfba78] focus:outline-none"
+              className="min-w-[170px] flex-1 rounded border border-[#282834] bg-[#15151b] px-2 py-1 text-[11px] text-[#a78bfa] focus:border-[#a78bfa] focus:outline-none"
             >
               <option value="">Load base from equipped gear...</option>
               {equippedOptions.map((it) => (
@@ -561,7 +649,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
                 setIlvl(v);
                 setItemState((prev) => ({ ...prev, ilvl: v }));
               }}
-              className="w-14 rounded border border-[#3a1c1e] bg-[#090506] px-1.5 py-1 text-center text-xs text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none"
+              className="w-14 rounded border border-[#282834] bg-[#0c0c10] px-1.5 py-1 text-center text-xs text-[#eae8e3] focus:border-[#a78bfa] focus:outline-none"
             />
           </label>
           <label className="flex items-center gap-1 text-[11px] text-[#b49f99]">
@@ -576,13 +664,13 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
                 setQuality(v);
                 setItemState((prev) => ({ ...prev, quality: v }));
               }}
-              className="w-12 rounded border border-[#3a1c1e] bg-[#090506] px-1.5 py-1 text-center text-xs text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none"
+              className="w-12 rounded border border-[#282834] bg-[#0c0c10] px-1.5 py-1 text-center text-xs text-[#eae8e3] focus:border-[#a78bfa] focus:outline-none"
             />
           </label>
           <button
             type="button"
             onClick={() => runAction("reset")}
-            className="inline-flex items-center gap-1 rounded border border-[#442326] bg-[#160b0c] px-2.5 py-1 text-[11px] text-[#d5c3bc] transition hover:border-[#dfba78] hover:text-[#f6d97e]"
+            className="inline-flex items-center gap-1 rounded border border-[#2e2e3b] bg-[#181820] px-2.5 py-1 text-[11px] text-[#d5c3bc] transition hover:border-[#a78bfa] hover:text-[#d8b4fe]"
           >
             <RotateCcw className="h-3 w-3" />
             Reset
@@ -591,7 +679,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
       </div>
 
       {/* Simulated Item Card */}
-      <div className="overflow-hidden rounded border border-[#3d2123] bg-[#0a0607]">
+      <div className="overflow-hidden rounded border border-[#2a2a36] bg-[#0e0e12]">
         <div className={`border-b px-3 py-2 text-center ${rarityHeaderClass(itemState.rarity)}`}>
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] opacity-80">
             {itemState.rarity}
@@ -605,7 +693,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
         </div>
         <div className="grid grid-cols-1 gap-2 p-2.5 sm:grid-cols-2">
           <div>
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#dfba78]">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#a78bfa]">
               Prefixes ({itemState.prefixes.length}/{itemState.rarity === "magic" ? 1 : 3})
             </div>
             <div className="space-y-1">
@@ -621,13 +709,13 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
                       key={m.id}
                       className={`flex items-start justify-between gap-1.5 rounded border px-2 py-1 text-[11px] ${
                         locked
-                          ? "border-[#b59445]/60 bg-[#21180a] text-[#f3d98b]"
-                          : "border-[#2e1a1c] bg-[#130a0b] text-[#e7dcd1]"
+                          ? "border-[#7c3aed]/60 bg-[#1d172e] text-[#f3d98b]"
+                          : "border-[#24242e] bg-[#141418] text-[#e7dcd1]"
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        {locked && <Lock className="mr-1 inline h-3 w-3 text-[#dfba78]" />}
-                        {m.tier && <span className="mr-1 text-[10px] font-semibold text-[#dfba78]">T{m.tier}</span>}
+                        {locked && <Lock className="mr-1 inline h-3 w-3 text-[#a78bfa]" />}
+                        {m.tier && <span className="mr-1 text-[10px] font-semibold text-[#a78bfa]">T{m.tier}</span>}
                         <span>{m.text.replace(/\n/g, " / ")}</span>
                       </div>
                       {!locked && (
@@ -648,7 +736,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
           </div>
 
           <div>
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#dfba78]">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#a78bfa]">
               Suffixes ({itemState.suffixes.length}/{itemState.rarity === "magic" ? 1 : 3})
             </div>
             <div className="space-y-1">
@@ -664,13 +752,13 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
                       key={m.id}
                       className={`flex items-start justify-between gap-1.5 rounded border px-2 py-1 text-[11px] ${
                         locked
-                          ? "border-[#b59445]/60 bg-[#21180a] text-[#f3d98b]"
-                          : "border-[#2e1a1c] bg-[#130a0b] text-[#e7dcd1]"
+                          ? "border-[#7c3aed]/60 bg-[#1d172e] text-[#f3d98b]"
+                          : "border-[#24242e] bg-[#141418] text-[#e7dcd1]"
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        {locked && <Lock className="mr-1 inline h-3 w-3 text-[#dfba78]" />}
-                        {m.tier && <span className="mr-1 text-[10px] font-semibold text-[#dfba78]">T{m.tier}</span>}
+                        {locked && <Lock className="mr-1 inline h-3 w-3 text-[#a78bfa]" />}
+                        {m.tier && <span className="mr-1 text-[10px] font-semibold text-[#a78bfa]">T{m.tier}</span>}
                         <span>{m.text.replace(/\n/g, " / ")}</span>
                       </div>
                       {!locked && (
@@ -692,23 +780,33 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
         </div>
 
         {/* Live PoB2 Test Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#2a1517] bg-[#10090a] px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#22222a] bg-[#141418] px-3 py-2">
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={!canTestInPob || evaluating}
               onClick={handleEvaluate}
               title={canTestInPob ? "Calculate exact DPS/EHP change in headless PoB2" : "Load a PoB2 character build first"}
-              className="inline-flex items-center gap-1.5 rounded border border-[#805b24] bg-[#241809] px-2.5 py-1 text-[11px] font-medium text-[#f5d88e] transition hover:border-[#e2b66d] disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded border border-[#6d28d9] bg-[#1f1830] px-2.5 py-1 text-[11px] font-medium text-[#c4b5fd] transition hover:border-[#a78bfa] disabled:opacity-40"
             >
               {evaluating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
               Test in PoB2
+            </button>
+            <button
+              type="button"
+              disabled={!canTestInPob || equipping || itemState.prefixes.length + itemState.suffixes.length === 0}
+              onClick={() => void handleEquipCrafted()}
+              title={canTestInPob ? "Equip this crafted item into your session build" : "Load a PoB2 character build first"}
+              className="inline-flex items-center gap-1.5 rounded border border-[#4c3575] bg-[#1b1629] px-2.5 py-1 text-[11px] font-medium text-[#eae8e3] transition hover:border-[#8b5cf6] disabled:opacity-40"
+            >
+              {equipping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Swords className="h-3.5 w-3.5 text-[#a78bfa]" />}
+              Equip in Build
             </button>
             {evalResult?.item_text && (
               <button
                 type="button"
                 onClick={handleCopyItemText}
-                className="inline-flex items-center gap-1 rounded border border-[#3a1f21] bg-[#160b0c] px-2 py-1 text-[11px] text-[#d5c3bc] hover:border-[#dfba78]"
+                className="inline-flex items-center gap-1 rounded border border-[#282834] bg-[#181820] px-2 py-1 text-[11px] text-[#d5c3bc] hover:border-[#a78bfa]"
               >
                 {copiedText ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
                 {copiedText ? "Copied" : "Copy Item Text"}
@@ -724,7 +822,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
                 EHP {fmtPct(topResult.ehp_pct)}
               </span>
               {topResult.verdict && (
-                <span className="rounded border border-[#4a3420] bg-[#1b120b] px-1.5 py-0.5 text-[10px] text-[#dfba78]">
+                <span className="rounded border border-[#3d2d5c] bg-[#191426] px-1.5 py-0.5 text-[10px] text-[#a78bfa]">
                   {topResult.verdict}
                 </span>
               )}
@@ -732,13 +830,22 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
           )}
         </div>
 
+        {equipNotice && (
+          <div
+            className={`border-t border-[#22222a] px-3 py-1.5 text-[11px] ${
+              equipNotice.ok ? "bg-[#10180c] text-emerald-300" : "bg-[#1f0d0f] text-rose-300"
+            }`}
+          >
+            {equipNotice.text}
+          </div>
+        )}
         {evalResult && !evalResult.ok && (
           <div className="border-t border-[#3b1c1f] bg-[#1b0c0e] px-3 py-1.5 text-[11px] text-rose-300">
             {evalResult.message || "Could not evaluate crafted item."}
           </div>
         )}
         {topResult?.changes && Object.keys(topResult.changes).length > 0 && (
-          <div className="flex flex-wrap gap-1.5 border-t border-[#241315] bg-[#0d0708] px-3 py-1.5 text-[10px]">
+          <div className="flex flex-wrap gap-1.5 border-t border-[#22222a] bg-[#111116] px-3 py-1.5 text-[10px]">
             {Object.entries(topResult.changes).slice(0, 10).map(([label, delta]) => (
               <span
                 key={label}
@@ -756,13 +863,60 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
       </div>
 
       {/* Workbench */}
-      <div className="space-y-2.5 rounded border border-[#34191b] bg-[#0e0809] p-3">
+      <div className="space-y-2.5 rounded border border-[#262631] bg-[#121218] p-3">
+        {economy?.ok && economy.core_rates && economy.core_rates.divine_to_exalted > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#3d2d5c] bg-[#1b1629] px-2.5 py-1 text-[10.5px] text-[#c4b5fd]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-semibold text-[#a78bfa]">poe.ninja</span>
+              <span className="text-[#8e86a8]">·</span>
+              <span>{economy.league || "PoE 2"}</span>
+              <span className="text-[#8e86a8]">·</span>
+              <span>
+                1 Div = <strong className="text-[#eae8e3]">{economy.core_rates.divine_to_exalted}</strong> Ex
+              </span>
+              {economy.core_rates.chaos_to_exalted > 0 && (
+                <>
+                  <span className="text-[#8e86a8]">·</span>
+                  <span>
+                    1 Chaos = <strong className="text-[#eae8e3]">{economy.core_rates.chaos_to_exalted}</strong> Ex
+                  </span>
+                </>
+              )}
+              {economy.stale && (
+                <span className="rounded bg-[#2a223d] px-1 text-[9.5px] text-[#a78bfa]">cached</span>
+              )}
+            </div>
+            {economy.source_url && (
+              <a
+                href={economy.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[10px] text-[#a78bfa] transition hover:text-[#d8b4fe]"
+              >
+                Rates
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#dfba78]">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#a78bfa]">
             <Hammer className="h-3.5 w-3.5" />
             Workbench
           </span>
-          <div className="inline-flex overflow-hidden rounded border border-[#3a1f21]">
+          <div className="flex items-center gap-2">
+            {onAskAssistant && (
+              <button
+                type="button"
+                onClick={() => onAskAssistant(buildCraftPrompt())}
+                className="inline-flex items-center gap-1 rounded border border-[#3d2d5c] bg-[#1b1629] px-2 py-0.5 text-[10.5px] font-medium text-[#c4b5fd] transition hover:border-[#8b5cf6]"
+                title="Ask the assistant for the cheapest step-by-step craft"
+              >
+                <MessageSquare className="h-3 w-3" />
+                Ask AI for Cheapest Path
+              </button>
+            )}
+            <div className="inline-flex overflow-hidden rounded border border-[#282834]">
             {(["normal", "greater", "perfect"] as CraftCurrencyTier[]).map((t) => (
               <button
                 key={t}
@@ -770,13 +924,14 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
                 onClick={() => setCurrencyTier(t)}
                 className={`px-2 py-0.5 text-[10px] font-medium capitalize transition ${
                   currencyTier === t
-                    ? "bg-[#382311] text-[#f6d97e]"
-                    : "bg-[#11090a] text-[#9b847f] hover:text-[#f0e5d8]"
+                    ? "bg-[#2e2348] text-[#d8b4fe]"
+                    : "bg-[#141418] text-[#9b847f] hover:text-[#e6e4df]"
                 }`}
               >
                 {t}
               </button>
             ))}
+            </div>
           </div>
         </div>
 
@@ -788,7 +943,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
               disabled={Boolean(busyAction)}
               onClick={() => runAction(act.id)}
               title={act.hint}
-              className="rounded border border-[#452225] bg-[#180c0e] px-2.5 py-1 text-[11px] font-medium text-[#ede0d3] transition hover:border-[#dfba78] hover:text-[#f6d97e] disabled:opacity-45"
+              className="rounded border border-[#2e2e3b] bg-[#191922] px-2.5 py-1 text-[11px] font-medium text-[#ede0d3] transition hover:border-[#a78bfa] hover:text-[#d8b4fe] disabled:opacity-45"
             >
               {busyAction === act.id ? "..." : act.label}
             </button>
@@ -798,11 +953,11 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
         {/* Essence selector */}
         {pool && pool.essences.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            <FlaskConical className="h-3.5 w-3.5 shrink-0 text-[#dfba78]" />
+            <FlaskConical className="h-3.5 w-3.5 shrink-0 text-[#a78bfa]" />
             <select
               value={selectedEssenceId}
               onChange={(e) => setSelectedEssenceId(e.target.value)}
-              className="min-w-[180px] flex-1 rounded border border-[#3a1c1e] bg-[#090506] px-2 py-1 text-[11px] text-[#f0e5d8] focus:border-[#dfba78] focus:outline-none"
+              className="min-w-[180px] flex-1 rounded border border-[#282834] bg-[#0c0c10] px-2 py-1 text-[11px] text-[#e6e4df] focus:border-[#a78bfa] focus:outline-none"
             >
               {pool.essences.map((ess) => (
                 <option key={ess.id} value={ess.id}>
@@ -814,7 +969,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
               type="button"
               disabled={!selectedEssenceId || Boolean(busyAction)}
               onClick={() => runAction("essence", { essence_id: selectedEssenceId })}
-              className="rounded border border-[#6e4f21] bg-[#211509] px-2.5 py-1 text-[11px] font-medium text-[#f5d88e] hover:border-[#dfba78] disabled:opacity-40"
+              className="rounded border border-[#4c3575] bg-[#1d172e] px-2.5 py-1 text-[11px] font-medium text-[#c4b5fd] hover:border-[#a78bfa] disabled:opacity-40"
             >
               Apply Essence
             </button>
@@ -840,8 +995,8 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
                   title={`${omen.name} (${omen.applies_to}): ${omen.effect}`}
                   className={`rounded-full border px-2 py-0.5 text-[10px] transition ${
                     active
-                      ? "border-[#e2b66d] bg-[#2c1d0b] text-[#f6d97e]"
-                      : "border-[#321b1d] bg-[#12090a] text-[#9b847e] hover:border-[#78592b] hover:text-[#e8d8c8]"
+                      ? "border-[#a78bfa] bg-[#261d3d] text-[#d8b4fe]"
+                      : "border-[#262631] bg-[#14141a] text-[#9b847e] hover:border-[#5b408c] hover:text-[#e8d8c8]"
                   }`}
                 >
                   {short}
@@ -864,7 +1019,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
         )}
 
         {itemState.history.length > 0 && (
-          <div className="max-h-24 space-y-0.5 overflow-y-auto rounded border border-[#241315] bg-[#080506] px-2.5 py-1.5 text-[10px] text-[#9c8984]">
+          <div className="max-h-24 space-y-0.5 overflow-y-auto rounded border border-[#22222a] bg-[#0b0b0f] px-2.5 py-1.5 text-[10px] text-[#9c8984]">
             {itemState.history.slice(-6).reverse().map((line, i) => (
               <div key={`${i}-${line}`} className="truncate">
                 {line}
@@ -876,9 +1031,9 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
 
       {/* Hit Odds Calculator Banner */}
       {targetGroups.length > 0 && (
-        <div className="rounded border border-[#6e4f21] bg-[#191108] p-2.5 text-[11px]">
+        <div className="rounded border border-[#4c3575] bg-[#181324] p-2.5 text-[11px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-semibold text-[#f5d88e]">
+            <div className="flex items-center gap-1.5 font-semibold text-[#c4b5fd]">
               <Crosshair className="h-3.5 w-3.5" />
               Hit Odds ({targetGroups.length} target{targetGroups.length > 1 ? "s" : ""})
             </div>
@@ -886,7 +1041,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
               <select
                 value={oddsAction}
                 onChange={(e) => setOddsAction(e.target.value)}
-                className="rounded border border-[#59401d] bg-[#100b05] px-1.5 py-0.5 text-[10px] text-[#f3dca4]"
+                className="rounded border border-[#4c3575] bg-[#100e17] px-1.5 py-0.5 text-[10px] text-[#c4b5fd]"
               >
                 {ODDS_ACTIONS.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -897,7 +1052,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
               <button
                 type="button"
                 onClick={() => setTargetGroups([])}
-                className="text-[10px] text-[#b39874] hover:text-[#f6d97e]"
+                className="text-[10px] text-[#b39874] hover:text-[#d8b4fe]"
               >
                 Clear
               </button>
@@ -905,7 +1060,7 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
           </div>
           {odds ? (
             <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px]">
-              <span className="font-semibold text-[#f6d97e]">
+              <span className="font-semibold text-[#d8b4fe]">
                 {(odds.p_hit * 100).toFixed(2)}% per attempt
               </span>
               <span className="text-[#c9b29a]">
@@ -920,6 +1075,16 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
               {odds.attempts_90 !== null && (
                 <span className="text-[#b8a391]">90%: {odds.attempts_90}</span>
               )}
+              {onAskAssistant && (
+                <button
+                  type="button"
+                  onClick={() => onAskAssistant(buildCraftPrompt())}
+                  className="inline-flex items-center gap-1 rounded border border-[#4c3575] bg-[#1b1629] px-2 py-0.5 text-[10px] font-medium text-[#c4b5fd] hover:border-[#8b5cf6]"
+                >
+                  <MessageSquare className="h-3 w-3" />
+                  Cheapest Path
+                </button>
+              )}
               <span className="text-[10px] text-[#9b846b]">{odds.weight_note}</span>
             </div>
           ) : (
@@ -932,15 +1097,15 @@ export default function CraftingPanel({ sessionId, build, activeVariant }: Craft
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-[#7f6365]" />
+            <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-[#7a7984]" />
             <input
               value={modFilter}
               onChange={(e) => setModFilter(e.target.value)}
               placeholder="Filter modifiers by stat, group, or tag (e.g. life, chaos, speed)..."
-              className="w-full rounded border border-[#3a1c1e] bg-[#090506] py-1.5 pl-7 pr-2 text-xs text-[#f0e5d8] placeholder:text-[#6e5658] focus:border-[#dfba78] focus:outline-none"
+              className="w-full rounded border border-[#282834] bg-[#0c0c10] py-1.5 pl-7 pr-2 text-xs text-[#e6e4df] placeholder:text-[#6e6e7a] focus:border-[#a78bfa] focus:outline-none"
             />
           </div>
-          {poolLoading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#dfba78]" />}
+          {poolLoading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#a78bfa]" />}
         </div>
 
         <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">

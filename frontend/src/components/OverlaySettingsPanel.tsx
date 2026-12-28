@@ -15,7 +15,7 @@ import { useI18n } from "@/lib/i18n";
 import { errorText, serverText, translate } from "@/lib/translate";
 
 const BUTTON =
-  "rounded border border-[#4c2d23] bg-[#1a0e10] px-2.5 py-1 text-[11px] font-medium text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50";
+  "rounded border border-[#4c2d23] bg-[#1a0e10] px-2.5 py-1 text-[11px] font-medium text-[#a78bfa] transition hover:border-[#a78bfa] disabled:opacity-50";
 
 /** The overlay's "Build & HUD" settings: the Client.txt tracker and the overlay window itself. */
 export default function OverlaySettingsPanel() {
@@ -136,24 +136,24 @@ export default function OverlaySettingsPanel() {
 
   return (
     <>
-      <div className="rounded border border-[#3a1e20] bg-[#090607] p-4 text-xs">
+      <div className="rounded border border-[#282834] bg-[#0c0c10] p-4 text-xs">
         <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-sm font-semibold text-[#f3e9dc]">
-            <MapPin className="h-4 w-4 text-[#dfba78]" />
+          <span className="flex items-center gap-1.5 text-sm font-semibold text-[#eae8e3]">
+            <MapPin className="h-4 w-4 text-[#a78bfa]" />
             {t("overlay.log_title")}
           </span>
-          <span className={clientLog?.found ? "text-emerald-300" : "text-[#9c8985]"}>
+          <span className={clientLog?.found ? "text-emerald-300" : "text-[#92919c]"}>
             {t(clientLog?.found ? "overlay.connected" : "overlay.not_found")}
           </span>
         </div>
-        <p className="mt-1 text-[#9c8985]">{zoneText}</p>
+        <p className="mt-1 text-[#92919c]">{zoneText}</p>
         <div className="mt-2 flex gap-1.5">
           <input
             value={logPath}
             onChange={(e) => setLogPath(e.target.value)}
             aria-label={t("overlay.log_path")}
             placeholder="C:\...\Path of Exile 2\logs\Client.txt"
-            className="min-w-0 flex-1 rounded border border-[#321d1f] bg-[#080405] px-2 py-1 font-mono text-[10.5px] text-[#dcd1c7] placeholder:text-[#665651] focus:border-[#dfba78] focus:outline-none"
+            className="min-w-0 flex-1 rounded border border-[#321d1f] bg-[#080405] px-2 py-1 font-mono text-[10.5px] text-[#dcd1c7] placeholder:text-[#665651] focus:border-[#a78bfa] focus:outline-none"
           />
           <button
             type="button"
@@ -167,9 +167,9 @@ export default function OverlaySettingsPanel() {
       </div>
 
       {prefs && (
-        <div className="space-y-3 rounded border border-[#3a1e20] bg-[#090607] p-4 text-xs text-[#d6c9bf]">
+        <div className="space-y-3 rounded border border-[#282834] bg-[#0c0c10] p-4 text-xs text-[#d6c9bf]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-semibold text-[#f3e9dc]">{t("overlay.settings_title")}</span>
+            <span className="text-sm font-semibold text-[#eae8e3]">{t("overlay.settings_title")}</span>
             <button
               type="button"
               className={`${BUTTON} inline-flex items-center gap-1`}
@@ -185,7 +185,7 @@ export default function OverlaySettingsPanel() {
               type="checkbox"
               checked={prefs.auto_hide_outside_poe2}
               onChange={(e) => save({ auto_hide_outside_poe2: e.target.checked })}
-              className="accent-[#dfba78]"
+              className="accent-[#a78bfa]"
             />
           </label>
           <label
@@ -199,13 +199,13 @@ export default function OverlaySettingsPanel() {
               disabled={!running}
               checked={running && prefs.click_through}
               onChange={(e) => save({ click_through: e.target.checked })}
-              className="accent-[#dfba78]"
+              className="accent-[#a78bfa]"
             />
           </label>
           <label className="block">
             <span className="mb-1 flex justify-between">
               {t("overlay.opacity")}
-              <span className="font-mono text-[#dfba78]">{Math.round(prefs.opacity * 100)}%</span>
+              <span className="font-mono text-[#a78bfa]">{Math.round(prefs.opacity * 100)}%</span>
             </span>
             <input
               type="range"
@@ -214,7 +214,7 @@ export default function OverlaySettingsPanel() {
               step={0.02}
               value={prefs.opacity}
               onChange={(e) => changeOpacity(parseFloat(e.target.value))}
-              className="w-full cursor-pointer accent-[#dfba78]"
+              className="w-full cursor-pointer accent-[#a78bfa]"
             />
           </label>
           <div className="flex items-center justify-between gap-2">
@@ -246,7 +246,7 @@ export default function OverlaySettingsPanel() {
           )}
         </div>
       )}
-      {notice && <p className="text-xs text-[#e9cf94]">{notice}</p>}
+      {notice && <p className="text-xs text-[#c4b5fd]">{notice}</p>}
     </>
   );
 }

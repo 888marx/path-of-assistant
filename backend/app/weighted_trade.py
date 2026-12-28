@@ -191,3 +191,159 @@ async def slot_trade_link(
             "weighted_unavailable": why,
         }
     return {**await build_link(fallback), "link_type": BY_FILTERS, "weighted_unavailable": why}
+
+
+_OFFENSE_KW_RE = re.compile(
+    r"damage|dps|attack|cast|speed|crit|projectile|level of all|spirit|accuracy|penetration|"
+    r"bleed|poison|ignite|shock|chaos|physical|elemental|fire|cold|lightning|spell|minion|"
+    r"bow|weapon|area|duration|extra",
+    re.IGNORECASE,
+)
+_DEFENCE_KW_RE = re.compile(
+    r"\blife\b|energy shield|armour|evasion|resistance|resist|\bward\b|regen|leech|recoup|"
+    r"movement speed|block|stun|strength|dexterity|intelligence|attribute|mana|deflect|rarity",
+    re.IGNORECASE,
+)
+
+
+def _classify_mod_focus(text: str) -> str:
+    lower = (text or "").lower()
+    # Resistances and life/ES take priority when classifying defensive mods
+    is_res_or_pool = any(
+        k in lower
+        for k in ("resistance", "maximum life", "energy shield", "evasion", "armour", "movement speed", "life regen", "mana regen")
+    )
+    if is_res_or_pool:
+        return "defence"
+    if _OFFENSE_KW_RE.search(lower):
+        return "offense"
+    if _DEFENCE_KW_RE.search(lower):
+        return "defence"
+    return "offense"
+
+
+def _make_focus_preset(
+    base_filters: dict[str, Any],
+    preset_id: str,
+    title: str,
+    focus: str,
+    mods: list[dict[str, Any]],
+) -> dict[str, Any]:
+    picked = mods[:MAX_STAT_FILTERS]
+    orig_min = float(base_filters["weighted_sum"]["min"])
+    max_possible = sum(m["gain"] for m in picked[:_MODS_ON_ITEM])
+    # Keep minimum realistic for filtered offense/defence subsets
+    scaled_min = min(orig_min, max_possible * 0.45) if max_possible > 0 else _LOWEST_MIN
+    if preset_id == "balanced":
+        scaled_min = orig_min
+    return {
+        "id": preset_id,
+        "title": title,
+        "focus": focus,
+        "filters": {
+            **base_filters,
+            "weighted_sum": {
+                "min": max(scaled_min, _LOWEST_MIN),
+                "mods": picked,
+                "max_filters": MAX_STAT_FILTERS,
+            },
+        },
+        "target_mods": [m["text"] for m in picked[:5] if m.get("text")],
+    }
+
+
+async def tiered_slot_trade_search(
+    build_xml: str,
+    slot: str,
+    tiers: list[dict[str, Any]],
+    build_link: BuildLink,
+    *,
+    league: str | None = None,
+    max_level: int | None = None,
+) -> dict[str, Any]:
+    """Weigh ``slot`` once in PoB2 and build 3 possibilities (Balanced/Offense/Defence) per price tier."""
+    slot_name = pob_slot(slot)
+    if not slot_name:
+        return {"ok": False, "error": "unsupported_slot", "message": _REASONS["unsupported_slot"]}
+
+    filters, code = await asyncio.to_thread(_weigh, build_xml, slot_name, max_level)
+    if not filters:
+        return {
+            "ok": False,
+            "error": code or "engine_error",
+            "message": _REASONS.get(code, _REASONS["engine_error"]),
+        }
+
+    all_mods = [m for m in filters["weighted_sum"]["mods"] if "Legacy of" not in m.get("text", "")]
+    if not all_mods:
+        all_mods = list(filters["weighted_sum"]["mods"])
+
+    offense_mods = [m for m in all_mods if _classify_mod_focus(m.get("text", "")) == "offense"]
+    defence_mods = [m for m in all_mods if _classify_mod_focus(m.get("text", "")) == "defence"]
+
+    # Fall back gracefully if a slot has fewer than 3 pure offense or defence mods
+    if len(offense_mods) < 3:
+        offense_mods = offense_mods + [m for m in all_mods if m not in offense_mods]
+    if len(defence_mods) < 3:
+        defence_mods = defence_mods + [m for m in all_mods if m not in defence_mods]
+
+    presets = [
+        _make_focus_preset(filters, "balanced", "Balanced Upgrade", "balanced", all_mods),
+        _make_focus_preset(filters, "offense", "Max DPS Focus", "offense", offense_mods),
+        _make_focus_preset(filters, "defence", "Defence & Resists", "defence", defence_mods),
+    ]
+
+    tier_results: list[dict[str, Any]] = []
+    for raw_tier in tiers[:5]:
+        label = str(raw_tier.get("label") or "").strip() or "Tier"
+        max_price = raw_tier.get("max_price")
+        currency = str(raw_tier.get("currency") or "exalted").lower()
+        possibilities: list[dict[str, Any]] = []
+        for preset in presets:
+            spec: dict[str, Any] = {
+                **preset["filters"],
+                "category": filters["category"],
+                "max_price": max_price,
+                "currency": currency,
+            }
+            if league:
+                spec["league"] = league
+            if max_level:
+                spec["max_level"] = max_level
+            link = await build_link(spec)
+            possibilities.append(
+                {
+                    "id": preset["id"],
+                    "title": preset["title"],
+                    "focus": preset["focus"],
+                    "target_mods": preset["target_mods"],
+                    "url": link.get("url"),
+                    "error": link.get("error"),
+                    "message": link.get("message"),
+                    "unresolved": link.get("unresolved") or [],
+                }
+            )
+        tier_results.append(
+            {
+                "label": label,
+                "max_price": max_price,
+                "currency": currency,
+                "possibilities": possibilities,
+            }
+        )
+
+    top_mods: list[str] = []
+    for m in all_mods:
+        txt = m.get("text") or ""
+        if txt and txt not in top_mods:
+            top_mods.append(txt)
+        if len(top_mods) >= 8:
+            break
+
+    return {
+        "ok": True,
+        "slot": slot_name,
+        "category": filters["category"],
+        "top_mods": top_mods,
+        "tiers": tier_results,
+    }

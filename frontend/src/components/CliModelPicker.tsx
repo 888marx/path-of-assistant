@@ -128,7 +128,7 @@ export default function CliModelPicker({
 
   const rowClass = (active: boolean) =>
     `flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition ${
-      active ? "bg-[#1c1508] text-[#dfba78]" : "text-[#e6dfd7] hover:bg-[#1d1012] hover:text-[#f3e9dc]"
+      active ? "bg-[#1a1526] text-[#a78bfa]" : "text-[#e0ded8] hover:bg-[#1d1012] hover:text-[#eae8e3]"
     }`;
   const row = (id: string, label: string) => (
     <button
@@ -142,15 +142,15 @@ export default function CliModelPicker({
       <span className="truncate" title={label}>
         {label}
       </span>
-      {id === selected && <Check className="h-3.5 w-3.5 shrink-0 text-[#dfba78]" />}
+      {id === selected && <Check className="h-3.5 w-3.5 shrink-0 text-[#a78bfa]" />}
     </button>
   );
 
   return (
     <div className="flex items-center justify-between gap-4">
       <div>
-        <div className="text-sm font-semibold text-[#f3e9dc]">{t("model.title", { cli: cliLabel })}</div>
-        <p className="mt-0.5 text-xs text-[#9c8985]">
+        <div className="text-sm font-semibold text-[#eae8e3]">{t("model.title", { cli: cliLabel })}</div>
+        <p className="mt-0.5 text-xs text-[#92919c]">
           {t("model.desc", { cli: cliLabel })}
         </p>
       </div>
@@ -162,24 +162,24 @@ export default function CliModelPicker({
           aria-expanded={open}
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
-          className={`inline-flex w-[196px] items-center justify-between gap-2 rounded border bg-[#160b0d] px-2.5 py-1.5 text-xs transition disabled:opacity-50 ${
+          className={`inline-flex w-[196px] items-center justify-between gap-2 rounded border bg-[#181820] px-2.5 py-1.5 text-xs transition disabled:opacity-50 ${
             open
-              ? "border-[#dfba78] text-[#f3dca4]"
-              : "border-[#4a2023] text-[#f3e9dc] hover:border-[#8f2929]"
+              ? "border-[#a78bfa] text-[#c4b5fd]"
+              : "border-[#30303e] text-[#eae8e3] hover:border-[#8b5cf6]"
           }`}
         >
           <span className="truncate" title={selectedLabel}>
             {selectedLabel}
           </span>
           <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-[#9c8985] transition-transform ${
-              open ? "rotate-180 text-[#dfba78]" : ""
+            className={`h-3.5 w-3.5 shrink-0 text-[#92919c] transition-transform ${
+              open ? "rotate-180 text-[#a78bfa]" : ""
             }`}
           />
         </button>
         {open && (
-          <div className="absolute right-0 z-20 mt-1.5 w-[320px] rounded border border-[#4f2428] bg-[#0d0809] shadow-[0_16px_40px_rgba(0,0,0,0.92)]">
-            <div className="border-b border-[#2a1618] p-2">
+          <div className="absolute right-0 z-20 mt-1.5 w-[320px] rounded border border-[#33294d] bg-[#111116] shadow-[0_16px_40px_rgba(0,0,0,0.92)]">
+            <div className="border-b border-[#22222a] p-2">
               <input
                 autoFocus
                 value={query}
@@ -191,13 +191,13 @@ export default function CliModelPicker({
                 aria-label={t("model.title", { cli: cliLabel })}
                 spellCheck={false}
                 maxLength={120}
-                className="w-full rounded border border-[#4a2023] bg-[#160b0d] px-2 py-1.5 text-xs text-[#f3e9dc] placeholder:text-[#8a7672] focus:border-[#dfba78] focus:outline-none"
+                className="w-full rounded border border-[#30303e] bg-[#181820] px-2 py-1.5 text-xs text-[#eae8e3] placeholder:text-[#8a7672] focus:border-[#a78bfa] focus:outline-none"
               />
             </div>
             <div role="listbox" aria-label={t("model.title", { cli: cliLabel })} className="max-h-72 overflow-y-auto py-1">
               {!typed && row("", t("model.auto"))}
               {models === null && (
-                <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#9c8985]">
+                <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#92919c]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   {t("model.loading")}
                 </div>
@@ -209,7 +209,7 @@ export default function CliModelPicker({
               )}
               {typed && !exact && row(typed, t("model.use", { name: typed }))}
               {groups.map((group) => (
-                <div key={group.name} className="mt-1 border-t border-[#2a1618] pt-1">
+                <div key={group.name} className="mt-1 border-t border-[#22222a] pt-1">
                   {group.name && groups.length > 1 && (
                     <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8a7672]">
                       {group.name}
@@ -222,7 +222,7 @@ export default function CliModelPicker({
                       <div
                         key={m.name}
                         className={`flex items-center justify-between gap-2 px-3 py-1.5 text-xs ${
-                          rowActive ? "bg-[#150f08] text-[#f3dca4]" : "text-[#e6dfd7]"
+                          rowActive ? "bg-[#150f08] text-[#c4b5fd]" : "text-[#e0ded8]"
                         }`}
                       >
                         <span className="truncate">{m.name}</span>
@@ -237,8 +237,8 @@ export default function CliModelPicker({
                               onClick={() => choose(o.id)}
                               className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
                                 o.id === selected
-                                  ? "border-[#dfba78] bg-[#6e4a1f] text-[#f3e9dc]"
-                                  : "border-[#3a1e20] bg-[#160b0d] text-[#c9b7b0] hover:border-[#8f2929] hover:text-[#f3e9dc]"
+                                  ? "border-[#a78bfa] bg-[#6e4a1f] text-[#eae8e3]"
+                                  : "border-[#282834] bg-[#181820] text-[#c9b7b0] hover:border-[#8b5cf6] hover:text-[#eae8e3]"
                               }`}
                             >
                               {o.effort || t("model.default")}

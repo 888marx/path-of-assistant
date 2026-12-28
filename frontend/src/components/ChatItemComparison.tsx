@@ -46,7 +46,7 @@ export default function ChatItemComparison({
   };
 
   return (
-    <div className="mb-3 rounded-lg border border-[#3a1e20] bg-[#0b0708] p-3">
+    <div className="mb-3 rounded-lg border border-[#282834] bg-[#101015] p-3">
       <ItemEquipPanel
         rawText={card.raw_text}
         comparison={comparison}

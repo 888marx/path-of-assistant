@@ -136,7 +136,7 @@ export default function CliQuotaAlert({ busy, onOpen }: CliQuotaAlertProps) {
       type="button"
       onClick={onOpen}
       title={details}
-      className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#8f2929] bg-[#1d1012] px-2.5 py-1 text-[11px] font-medium text-[#f08a7e] transition hover:border-[#dfba78]"
+      className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#8b5cf6] bg-[#1d1012] px-2.5 py-1 text-[11px] font-medium text-[#f08a7e] transition hover:border-[#a78bfa]"
     >
       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
       {label}

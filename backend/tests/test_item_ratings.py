@@ -193,3 +193,54 @@ def test_only_the_newest_ratings_are_kept(tmp_path):
         store.save_item_ratings(str(i), {"items": [], "level": i})
     assert store.get_item_ratings("0") is None
     assert store.get_item_ratings(str(MAX_SAVED_RATINGS))["level"] == MAX_SAVED_RATINGS
+
+
+def test_rating_explanation_includes_passive_synergy_and_guide_notes():
+    passive_focus = {
+        "themes": ["Poison / Chaos", "Evasion"],
+        "offence": ["Poison / Chaos"],
+        "defence": ["Evasion"],
+        "keystones": [],
+    }
+    guide_slots = {
+        "boots": {
+            "unique": "",
+            "wearing_unique": False,
+            "wants": [
+                {"text": "Movement Speed", "have": "yes"},
+                {"text": "Chaos Resistance", "have": "no"},
+            ],
+        },
+        "belt": {
+            "unique": "Coward's Legacy",
+            "wearing_unique": True,
+            "wants": [],
+        },
+    }
+    weaker_boots = {**BASE, "CombinedDPS": 900, "Evasion": 400}
+    boots_slot = _slot(
+        "Boots",
+        explicits=["+30% to Chaos Resistance", "25% increased Evasion Rating", "+25 to maximum Life"],
+        without=weaker_boots,
+    )
+    belt_slot = {
+        **_slot("Belt", explicits=["+10% to Chaos Resistance"], without={**BASE, "CombinedDPS": 850}),
+        "rarity": "UNIQUE",
+        "name": "Coward's Legacy",
+    }
+    rated = rate_equipped_items(
+        {"level": 80, "base": BASE, "slots": [boots_slot, belt_slot]},
+        guide_slots=guide_slots,
+        passive_focus=passive_focus,
+    )["items"]
+    by_slot = {it["slot"]: it for it in rated}
+
+    boots = by_slot["boots"]
+    assert boots["synergies"] == ["Poison / Chaos", "Evasion"]
+    assert "Matches your tree: Poison / Chaos, Evasion." in boots["explanation"]
+    assert boots["guide_note"] == "Guide: 1/2 priority stats (missing: Chaos Resistance)."
+
+    belt = by_slot["belt"]
+    assert belt["explanation"].startswith("Fixed unique mods contributing")
+    assert "Matches your tree: Poison / Chaos." in belt["explanation"]
+    assert belt["guide_note"] == "Guide: matches recommended unique (Coward's Legacy)."

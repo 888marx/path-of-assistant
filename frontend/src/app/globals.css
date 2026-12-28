@@ -6,8 +6,8 @@
   html,
   body {
     height: 100%;
-    background-color: #060506;
-    color: #eae3db;
+    background-color: #0a0a0c;
+    color: #eae8e3;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
@@ -19,7 +19,7 @@
   a:focus-visible,
   input:focus-visible,
   textarea:focus-visible {
-    outline: 1.5px solid #dfba78;
+    outline: 1.5px solid #8b5cf6;
     outline-offset: 1px;
   }
 
@@ -28,34 +28,32 @@
     height: 7px;
   }
   ::-webkit-scrollbar-track {
-    background: #090607;
+    background: #0a0a0c;
   }
   ::-webkit-scrollbar-thumb {
-    background: #2e181a;
+    background: #1e1e26;
     border-radius: 4px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #4e2428;
+    background: #32323f;
   }
 }
 
 .vaal-bg {
-  background:
-    radial-gradient(ellipse 68% 30% at 50% 0%, rgba(138, 30, 30, 0.19) 0%, transparent 72%),
-    linear-gradient(180deg, #0b0809 0%, #060506 100%);
+  background: linear-gradient(180deg, #0d0d11 0%, #0a0a0c 100%);
 }
 
 .poe-markdown {
-  max-width: 72ch;
+  max-width: 74ch;
 }
 
 .poe-markdown h1,
 .poe-markdown h2,
 .poe-markdown h3 {
-  font-family: var(--font-cinzel), Georgia, "Palatino Linotype", serif;
-  color: #e5c382;
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  color: #f2efe9;
   font-weight: 600;
-  letter-spacing: 0.015em;
+  letter-spacing: -0.01em;
   margin-top: 1.25rem;
   margin-bottom: 0.45rem;
 }
@@ -66,7 +64,7 @@ html:lang(ko) .font-serif,
 html:lang(ko) .poe-markdown h1,
 html:lang(ko) .poe-markdown h2,
 html:lang(ko) .poe-markdown h3 {
-  font-family: var(--font-cinzel), "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  font-family: var(--font-sans), "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
 }
 /* Korean has spaces between words: break lines there, not inside a word */
 html:lang(ko) body {
@@ -78,20 +76,22 @@ html:lang(ko) .font-mono {
 
 .poe-markdown h1 {
   font-size: 1.22rem;
+  color: #c4b5fd;
 }
 .poe-markdown h2 {
-  font-size: 1.06rem;
-  border-bottom: 1px solid rgba(154, 44, 44, 0.32);
-  padding-bottom: 0.25rem;
+  font-size: 1.05rem;
+  border-bottom: 1px solid #22222a;
+  padding-bottom: 0.3rem;
 }
 .poe-markdown h3 {
   font-size: 0.96rem;
+  color: #a78bfa;
 }
 
 .poe-markdown p {
   margin-bottom: 0.65rem;
-  line-height: 1.68;
-  color: #e2dad1;
+  line-height: 1.7;
+  color: #dcdad5;
 }
 
 .poe-markdown ul,
@@ -109,12 +109,12 @@ html:lang(ko) .font-mono {
 
 .poe-markdown li {
   margin-bottom: 0.32rem;
-  line-height: 1.62;
-  color: #e2dad1;
+  line-height: 1.64;
+  color: #dcdad5;
 }
 
 .poe-markdown strong {
-  color: #f6ead9;
+  color: #f6f4ef;
   font-weight: 600;
 }
 
@@ -122,39 +122,39 @@ html:lang(ko) .font-mono {
   width: 100%;
   border-collapse: collapse;
   margin: 0.85rem 0;
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   overflow-x: auto;
   display: block;
 }
 
 .poe-markdown th {
-  background-color: #140b0c;
-  color: #dfba78;
+  background-color: #141418;
+  color: #c4b5fd;
   text-align: left;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #351b1e;
+  border: 1px solid #22222a;
   font-weight: 600;
 }
 
 .poe-markdown td {
   padding: 0.5rem 0.75rem;
-  border: 1px solid #2b1618;
-  color: #dcd3ca;
-  background-color: #0d0809;
+  border: 1px solid #22222a;
+  color: #dcdad5;
+  background-color: #0f0f13;
 }
 
 .poe-markdown code {
-  background-color: #160c0d;
-  border: 1px solid #3c1e21;
-  color: #e8c78b;
+  background-color: #16161d;
+  border: 1px solid #282834;
+  color: #c4b5fd;
   padding: 0.1rem 0.35rem;
   border-radius: 0.25rem;
   font-size: 0.85em;
 }
 
 .poe-markdown pre {
-  background-color: #0d0809;
-  border: 1px solid #351b1e;
+  background-color: #111116;
+  border: 1px solid #22222a;
   border-radius: 0.5rem;
   padding: 0.85rem;
   overflow-x: auto;
@@ -165,17 +165,17 @@ html:lang(ko) .font-mono {
   background: transparent;
   border: none;
   padding: 0;
-  color: #e6ddd4;
+  color: #eae8e3;
 }
 
 .poe-markdown a {
-  color: #dfba78;
+  color: #a78bfa;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .poe-markdown a:hover {
-  color: #f4d89f;
+  color: #c4b5fd;
 }
 
 @media (prefers-reduced-motion: reduce) {

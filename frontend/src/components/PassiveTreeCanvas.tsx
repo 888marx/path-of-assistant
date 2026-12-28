@@ -195,7 +195,7 @@ export default function PassiveTreeCanvas({
     }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#040406";
+    ctx.fillStyle = "#0a0a0c";
     ctx.fillRect(0, 0, width, height);
 
     const { x: cx, y: cy, scale } = camRef.current;
@@ -322,7 +322,7 @@ export default function PassiveTreeCanvas({
 
       const set = setOfNode.get(n.id) ?? 0;
       if (set > 0 && set !== activeWeaponSet) {
-        ctx.fillStyle = "#040406";
+        ctx.fillStyle = "#0a0a0c";
         ctx.fill();
         ctx.lineWidth = 1.6;
         ctx.strokeStyle = WEAPON_SET_COLORS[set];
@@ -383,7 +383,7 @@ export default function PassiveTreeCanvas({
         ctx.fillStyle = colors.ring;
         ctx.fill();
         ctx.lineWidth = 1;
-        ctx.strokeStyle = "#040406";
+        ctx.strokeStyle = "#0a0a0c";
         ctx.stroke();
         if (action === "add") {
           ctx.fillStyle = "#022c22";
@@ -851,20 +851,20 @@ export default function PassiveTreeCanvas({
         }
       : {
           label: `${t("tree.allocated")}${countTag}`,
-          border: "border-[#dfba78]/65",
-          pill: "bg-[#dfba78]/15 text-[#f3dca4] border border-[#dfba78]/40",
-          title: "text-[#f3dca4]",
+          border: "border-[#a78bfa]/65",
+          pill: "bg-[#a78bfa]/15 text-[#c4b5fd] border border-[#a78bfa]/40",
+          title: "text-[#c4b5fd]",
         }
     : null;
 
   return (
     <div
       ref={containerRef}
-      // Shorter in a low window, so that the page can still be scrolled from below the tree
-      className="relative h-[clamp(340px,calc(100vh-380px),540px)] w-full overflow-hidden rounded-xl border border-[#2c1517] bg-[#040406]"
+      // Fills available viewport height in both Split and Build views
+      className="relative h-[calc(100vh-148px)] min-h-[420px] w-full overflow-hidden rounded-xl border border-[#22222a] bg-[#0a0a0c]"
     >
       {loading && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-black/70 text-xs text-[#dfba78]">
+        <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-black/70 text-xs text-[#a78bfa]">
           <Loader2 className="h-4 w-4 animate-spin" />
           {t("tree.loading")}
         </div>
@@ -874,14 +874,14 @@ export default function PassiveTreeCanvas({
       <div className="absolute left-3.5 top-3.5 z-10 flex flex-col gap-1.5">
         <button
           onClick={() => zoomBy(1.28)}
-          className="flex h-8 w-8 items-center justify-center rounded-md border border-[#3a1e20] bg-[#160d10]/90 text-[#f3e9dc] transition hover:border-[#dfba78]"
+          className="flex h-8 w-8 items-center justify-center rounded-md border border-[#282834] bg-[#160d10]/90 text-[#eae8e3] transition hover:border-[#a78bfa]"
           title={t("tree.zoom_in")}
         >
           <Plus className="h-4 w-4" />
         </button>
         <button
           onClick={() => zoomBy(0.78)}
-          className="flex h-8 w-8 items-center justify-center rounded-md border border-[#3a1e20] bg-[#160d10]/90 text-[#f3e9dc] transition hover:border-[#dfba78]"
+          className="flex h-8 w-8 items-center justify-center rounded-md border border-[#282834] bg-[#160d10]/90 text-[#eae8e3] transition hover:border-[#a78bfa]"
           title={t("tree.zoom_out")}
         >
           <Minus className="h-4 w-4" />
@@ -891,7 +891,7 @@ export default function PassiveTreeCanvas({
             onClearHighlight?.();
             if (!showPlan()) centerOnBuild();
           }}
-          className="flex h-8 w-8 items-center justify-center rounded-md border border-[#3a1e20] bg-[#160d10]/90 text-[#dfba78] transition hover:border-[#dfba78]"
+          className="flex h-8 w-8 items-center justify-center rounded-md border border-[#282834] bg-[#160d10]/90 text-[#a78bfa] transition hover:border-[#a78bfa]"
           title={t("tree.center")}
         >
           <Crosshair className="h-4 w-4" />
@@ -899,7 +899,7 @@ export default function PassiveTreeCanvas({
       </div>
 
       {/* Top-right Legend */}
-      <div className="pointer-events-none absolute right-3.5 top-3.5 z-10 rounded-md border border-[#2c1618] bg-[#0d0809]/85 px-2.5 py-1.5 text-[11px] text-[#b8a5a1]">
+      <div className="pointer-events-none absolute right-3.5 top-3.5 z-10 rounded-md border border-[#2c1618] bg-[#111116]/85 px-2.5 py-1.5 text-[11px] text-[#b8a5a1]">
         {selectedIds.length > 0 ? (
           <span>{t("tree.legend_build", { count: selectedIds.length })}</span>
         ) : (
@@ -953,12 +953,12 @@ export default function PassiveTreeCanvas({
                 <span className={`font-display text-[11px] font-semibold leading-tight ${highlightedBadge.title}`}>
                   {highlightedNode.node.ln || highlightedNode.node.n}
                 </span>
-                <span className="rounded bg-[#1e130b] px-1 py-0.5 text-[8.5px] uppercase text-[#e2b66d]">
+                <span className="rounded bg-[#1b1629] px-1 py-0.5 text-[8.5px] uppercase text-[#a78bfa]">
                   {highlightedNode.node.t}
                 </span>
               </div>
               {highlightedNode.node.ln && (
-                <div className="text-[9.5px] text-[#9c8985]">({highlightedNode.node.n})</div>
+                <div className="text-[9.5px] text-[#92919c]">({highlightedNode.node.n})</div>
               )}
               <span
                 className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[9.5px] font-medium ${highlightedBadge.pill}`}
@@ -970,7 +970,7 @@ export default function PassiveTreeCanvas({
               <button
                 type="button"
                 onClick={onClearHighlight}
-                className="rounded p-0.5 text-[#9c8985] transition hover:bg-[#241214] hover:text-[#f3e9dc]"
+                className="rounded p-0.5 text-[#92919c] transition hover:bg-[#241214] hover:text-[#eae8e3]"
                 title={t("tree.close_highlight")}
                 aria-label={t("tree.close_highlight")}
               >
@@ -995,18 +995,18 @@ export default function PassiveTreeCanvas({
             left: Math.min(hovered.screenX + 14, (containerRef.current?.clientWidth || 600) - 260),
             top: Math.max(12, hovered.screenY - 10),
           }}
-          className="pointer-events-none absolute z-20 w-60 rounded-md border border-[#7a5828] bg-[#0e090a]/95 p-2.5 shadow-2xl"
+          className="pointer-events-none absolute z-20 w-60 rounded-md border border-[#5b408c] bg-[#0e090a]/95 p-2.5 shadow-2xl"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="font-display text-xs font-semibold text-[#f3dca4]">
+              <div className="font-display text-xs font-semibold text-[#c4b5fd]">
                 {hovered.node.ln || hovered.node.n}
               </div>
               {hovered.node.ln && (
-                <div className="text-[10px] text-[#9c8985]">({hovered.node.n})</div>
+                <div className="text-[10px] text-[#92919c]">({hovered.node.n})</div>
               )}
             </div>
-            <span className="shrink-0 rounded bg-[#1e130b] px-1.5 py-0.5 text-[9px] uppercase text-[#e2b66d]">
+            <span className="shrink-0 rounded bg-[#1b1629] px-1.5 py-0.5 text-[9px] uppercase text-[#a78bfa]">
               {NODE_TYPES[hovered.node.t] ? ts(NODE_TYPES[hovered.node.t]) : hovered.node.t}
             </span>
           </div>
@@ -1027,7 +1027,7 @@ export default function PassiveTreeCanvas({
               ))}
             </ul>
           )}
-          <div className="mt-1.5 text-[10px] text-[#9c8985]">{t("tree.click_attach")}</div>
+          <div className="mt-1.5 text-[10px] text-[#92919c]">{t("tree.click_attach")}</div>
         </div>
       )}
     </div>

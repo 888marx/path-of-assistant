@@ -27,7 +27,7 @@ const ERRORS: Record<string, TranslationKey> = {
 };
 
 const selectClass =
-  "rounded border border-[#3a1e20] bg-[#160d10] px-2 py-1 text-xs text-[#f3e9dc] outline-none focus:border-[#dfba78]";
+  "rounded border border-[#282834] bg-[#160d10] px-2 py-1 text-xs text-[#eae8e3] outline-none focus:border-[#a78bfa]";
 
 function useNumbers() {
   const { lang } = useI18n();
@@ -39,7 +39,7 @@ function useNumbers() {
 }
 
 function tone(change: number): string {
-  return change > 0 ? "text-emerald-300" : change < 0 ? "text-rose-300" : "text-[#9c8985]";
+  return change > 0 ? "text-emerald-300" : change < 0 ? "text-rose-300" : "text-[#92919c]";
 }
 
 /** "DPS +4.20% · EHP 0.00%", as shown with a chat answer. */
@@ -47,7 +47,7 @@ export function PassivePlanSummary({ plan, onShow }: { plan: PassivePlan; onShow
   const { t } = useI18n();
   const { percent } = useNumbers();
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-[#3a1e20] bg-[#120a0c] px-3 py-2 text-xs text-[#dfd8cf]">
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-[#282834] bg-[#120a0c] px-3 py-2 text-xs text-[#dfd8cf]">
       {plan.remove.length > 0 && (
         <span className="text-rose-200">{t("respec.refund", { count: plan.remove.length })}</span>
       )}
@@ -65,7 +65,7 @@ export function PassivePlanSummary({ plan, onShow }: { plan: PassivePlan; onShow
       <button
         type="button"
         onClick={() => onShow(plan)}
-        className="ml-auto inline-flex items-center gap-1.5 rounded border border-[#b58a42]/80 bg-[#24170c] px-2.5 py-1 font-semibold text-[#f2d291] transition hover:border-[#ebd094] hover:text-[#fff0c9]"
+        className="ml-auto inline-flex items-center gap-1.5 rounded border border-[#b58a42]/80 bg-[#1f1830] px-2.5 py-1 font-semibold text-[#f2d291] transition hover:border-[#ebd094] hover:text-[#fff0c9]"
       >
         <GitBranch className="h-3.5 w-3.5" />
         {t("respec.show")}
@@ -95,13 +95,13 @@ function NodeList({ title, nodes, added }: { title: string; nodes: PassivePlanNo
               {added ? node.step : "×"}
             </span>
             <span className="min-w-0">
-              <span className="font-medium text-[#f3e9dc]">{locName(node.name)}</span>
+              <span className="font-medium text-[#eae8e3]">{locName(node.name)}</span>
               {node.weapon_set > 0 && (
                 <span className="ml-1.5 text-[10px]" style={{ color: WEAPON_SET_COLORS[node.weapon_set] }}>
                   {t("respec.set", { n: node.weapon_set })}
                 </span>
               )}
-              {node.stats.length > 0 && <span className="block text-[10.5px] text-[#9c8985]">{node.stats.map(locStat).join(" · ")}</span>}
+              {node.stats.length > 0 && <span className="block text-[10.5px] text-[#92919c]">{node.stats.map(locStat).join(" · ")}</span>}
             </span>
           </li>
         ))}
@@ -112,7 +112,7 @@ function NodeList({ title, nodes, added }: { title: string; nodes: PassivePlanNo
 
 function Note({ children, warn = false }: { children: ReactNode; warn?: boolean }) {
   return (
-    <p className={`flex gap-1.5 text-[11px] leading-snug ${warn ? "text-amber-200" : "text-[#9c8985]"}`}>
+    <p className={`flex gap-1.5 text-[11px] leading-snug ${warn ? "text-amber-200" : "text-[#92919c]"}`}>
       {warn && <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" />}
       <span>{children}</span>
     </p>
@@ -125,7 +125,7 @@ function PlanHeadline({ plan, stale, onDismiss }: { plan: PassivePlan; stale: bo
   const { locName } = useLocalizedGameTexts(plan.main_skill ? [plan.main_skill] : [], []);
   const dpsLabel = plan.main_skill && plan.dps_stat !== "FullDPS" ? `DPS (${locName(plan.main_skill)})` : "DPS";
   return (
-    <div className="mt-3 flex items-start gap-3 border-t border-[#2c1517] pt-2.5">
+    <div className="mt-3 flex items-start gap-3 border-t border-[#22222a] pt-2.5">
       <div className="min-w-0 flex-1 space-y-1">
         {stale && <Note warn>{t("respec.stale")}</Note>}
         {isEmptyPlan(plan) ? (
@@ -134,7 +134,7 @@ function PlanHeadline({ plan, stale, onDismiss }: { plan: PassivePlan; stale: bo
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-[#dfd8cf]">
             {([[dpsLabel, "dps", plan.dps_pct], ["EHP", "ehp", plan.ehp_pct]] as const).map(([label, key, pct]) => (
               <span key={key}>
-                {label}: {number(plan.before[key])} → <b className="text-[#f3e9dc]">{number(plan.after[key])}</b>{" "}
+                {label}: {number(plan.before[key])} → <b className="text-[#eae8e3]">{number(plan.after[key])}</b>{" "}
                 <b className={tone(pct)}>{percent(pct)}</b>
               </span>
             ))}
@@ -144,7 +144,7 @@ function PlanHeadline({ plan, stale, onDismiss }: { plan: PassivePlan; stale: bo
       <button
         type="button"
         onClick={onDismiss}
-        className="shrink-0 rounded p-1 text-[#9c8985] transition hover:bg-[#241214] hover:text-[#f3e9dc]"
+        className="shrink-0 rounded p-1 text-[#92919c] transition hover:bg-[#241214] hover:text-[#eae8e3]"
         title={t("respec.dismiss")}
         aria-label={t("respec.dismiss")}
       >
@@ -178,7 +178,7 @@ export function PassivePlanDetails({ plan }: { plan: PassivePlan }) {
   ];
 
   return (
-    <section className="space-y-3 rounded-xl border border-[#2c1517] bg-[#0c0708] px-3.5 py-3">
+    <section className="space-y-3 rounded-xl border border-[#22222a] bg-[#0c0708] px-3.5 py-3">
       {!empty && (
         <div className="grid gap-4 sm:grid-cols-2">
           <NodeList title={t("respec.refund", { count: plan.remove.length })} nodes={plan.remove} added={false} />
@@ -254,7 +254,7 @@ export default function PassiveRespecPanel({ respec, activeWeaponSet, stale }: P
   return (
     <section
       aria-label={t("respec.title")}
-      className="rounded-xl border border-[#2c1517] bg-[#0c0708] px-3.5 py-3"
+      className="rounded-xl border border-[#22222a] bg-[#0c0708] px-3.5 py-3"
     >
       <form
         className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#b8a5a1]"
@@ -263,8 +263,8 @@ export default function PassiveRespecPanel({ respec, activeWeaponSet, stale }: P
           void respec.run();
         }}
       >
-        <h3 className="font-display text-sm font-semibold text-[#f3dca4]">{t("respec.title")}</h3>
-        <div className="flex overflow-hidden rounded border border-[#3a1e20]">
+        <h3 className="font-display text-sm font-semibold text-[#c4b5fd]">{t("respec.title")}</h3>
+        <div className="flex overflow-hidden rounded border border-[#282834]">
           {MODES.map(([mode, label]) => (
             <button
               key={mode}
@@ -273,7 +273,7 @@ export default function PassiveRespecPanel({ respec, activeWeaponSet, stale }: P
               // "Everything" means shared passives only for new points, so the choice starts over
               onClick={() => patch({ mode, weapon_set: null })}
               className={`px-2.5 py-1 transition ${
-                options.mode === mode ? "bg-[#24170c] font-semibold text-[#f3dca4]" : "bg-[#11090a] hover:text-[#dfd8cf]"
+                options.mode === mode ? "bg-[#1f1830] font-semibold text-[#c4b5fd]" : "bg-[#141418] hover:text-[#dfd8cf]"
               }`}
             >
               {t(label)}
@@ -295,7 +295,7 @@ export default function PassiveRespecPanel({ respec, activeWeaponSet, stale }: P
           <button type="button" aria-label="-1" onClick={() => setPoints(options.points - 1)} className={selectClass}>
             <Minus className="h-3 w-3" />
           </button>
-          <output aria-labelledby="respec-points" className="w-5 text-center font-semibold text-[#f3e9dc]">
+          <output aria-labelledby="respec-points" className="w-5 text-center font-semibold text-[#eae8e3]">
             {options.points}
           </output>
           <button type="button" aria-label="+1" onClick={() => setPoints(options.points + 1)} className={selectClass}>
@@ -319,14 +319,14 @@ export default function PassiveRespecPanel({ respec, activeWeaponSet, stale }: P
         <button
           type="submit"
           disabled={running}
-          className="inline-flex items-center gap-1.5 rounded border border-[#b58a42]/80 bg-[#24170c] px-3 py-1 font-semibold text-[#f2d291] transition hover:border-[#ebd094] hover:text-[#fff0c9] disabled:cursor-wait disabled:opacity-70"
+          className="inline-flex items-center gap-1.5 rounded border border-[#b58a42]/80 bg-[#1f1830] px-3 py-1 font-semibold text-[#f2d291] transition hover:border-[#ebd094] hover:text-[#fff0c9] disabled:cursor-wait disabled:opacity-70"
         >
           {running && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {running ? t("respec.running") : t("respec.run")}
         </button>
       </form>
       {!plan && !error && (
-        <p className="mt-2 text-[11px] text-[#9c8985]">
+        <p className="mt-2 text-[11px] text-[#92919c]">
           {t(options.mode === "respec" ? "respec.hint_respec" : "respec.hint_next")}
         </p>
       )}

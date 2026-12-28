@@ -88,18 +88,18 @@ export default function MobalyticsPanel({
   };
 
   return (
-    <aside className="flex w-[360px] shrink-0 flex-col border-l border-[#2c1517] bg-[#080506]/95 xl:w-[390px]">
+    <aside className="flex w-[360px] shrink-0 flex-col border-l border-[#22222a] bg-[#0b0b0f]/95 xl:w-[390px]">
       {/* Panel Header */}
-      <div className="flex items-center justify-between border-b border-[#2c1517] px-3.5 py-3">
+      <div className="flex items-center justify-between border-b border-[#22222a] px-3.5 py-3">
         <div className="flex items-center gap-2">
-          <Swords className="h-4 w-4 text-[#e2b66d]" />
-          <span className="font-display text-xs font-semibold text-[#dfba78]">
+          <Swords className="h-4 w-4 text-[#a78bfa]" />
+          <span className="font-display text-xs font-semibold text-[#a78bfa]">
             Build Inspector
           </span>
         </div>
         <button
           onClick={onClose}
-          className="rounded p-1 text-[#9c8985] transition hover:bg-[#1e0e10] hover:text-[#f3e9dc]"
+          className="rounded p-1 text-[#92919c] transition hover:bg-[#1e0e10] hover:text-[#eae8e3]"
           title="Close panel"
         >
           <X className="h-4 w-4" />
@@ -107,15 +107,15 @@ export default function MobalyticsPanel({
       </div>
 
       {/* URL Input Form */}
-      <form onSubmit={handleLoad} className="border-b border-[#2c1517] p-3">
+      <form onSubmit={handleLoad} className="border-b border-[#22222a] p-3">
         <div className="flex gap-1.5">
           <div className="relative flex-1">
-            <Link2 className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#7f6365]" />
+            <Link2 className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#7a7984]" />
             <input
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="https://mobalytics.gg/poe-2/builds/..."
-              className="w-full rounded border border-[#3a1c1e] bg-[#0d0809] py-2 pl-8 pr-2 text-xs text-[#f0e5d8] placeholder:text-[#664f51] focus:border-[#8f2929] focus:outline-none"
+              className="w-full rounded border border-[#282834] bg-[#111116] py-2 pl-8 pr-2 text-xs text-[#e6e4df] placeholder:text-[#686874] focus:border-[#8b5cf6] focus:outline-none"
             />
           </div>
           <button
@@ -127,7 +127,7 @@ export default function MobalyticsPanel({
           </button>
         </div>
         {error && (
-          <div className="mt-2 rounded border border-[#8f2929]/60 bg-[#240d0f] px-2.5 py-1.5 text-[11px] text-[#f2a7a7]">
+          <div className="mt-2 rounded border border-[#8b5cf6]/60 bg-[#240d0f] px-2.5 py-1.5 text-[11px] text-[#f2a7a7]">
             {error}
           </div>
         )}
@@ -136,22 +136,22 @@ export default function MobalyticsPanel({
       {/* Loaded Build Content */}
       {!build || !variant ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-[#4a2023] bg-[#140a0b] text-[#e2b66d]">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-[#30303e] bg-[#141418] text-[#a78bfa]">
             <Sparkles className="h-5 w-5" />
           </div>
-          <div className="font-display text-sm font-semibold text-[#f3e9dc]">
+          <div className="font-display text-sm font-semibold text-[#eae8e3]">
             Paste a Mobalytics Build Link
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-[#9c8985]">
+          <p className="mt-1.5 text-xs leading-relaxed text-[#92919c]">
             Inspect all gear with artwork, linked support gems, and passive nodes here.{" "}
-            <strong className="text-[#dfba78]">Drag or click</strong> any card into chat to ask
+            <strong className="text-[#a78bfa]">Drag or click</strong> any card into chat to ask
             Assistant about its role and upgrades.
           </p>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
           {/* Build Meta */}
-          <div className="border-b border-[#2c1517] bg-[#0d0809]/80 px-3.5 py-2.5">
+          <div className="border-b border-[#22222a] bg-[#111116]/80 px-3.5 py-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="truncate font-display text-sm font-semibold text-[#f3e8dc]">
@@ -161,7 +161,7 @@ export default function MobalyticsPanel({
                   {build.tags.slice(0, 5).map((tag) => (
                     <span
                       key={tag}
-                      className="rounded border border-[#3a1c1e] bg-[#160b0c] px-1.5 py-0.5"
+                      className="rounded border border-[#282834] bg-[#181820] px-1.5 py-0.5"
                     >
                       {tag}
                     </span>
@@ -172,7 +172,7 @@ export default function MobalyticsPanel({
                 href={build.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="shrink-0 rounded p-1 text-[#c89b54] hover:bg-[#1e0e10]"
+                className="shrink-0 rounded p-1 text-[#8b5cf6] hover:bg-[#1e0e10]"
                 title="Open on Mobalytics"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -188,8 +188,8 @@ export default function MobalyticsPanel({
                     onClick={() => onVariantChange(idx)}
                     className={`shrink-0 rounded border px-2 py-1 text-[11px] transition ${
                       idx === activeVariantIdx
-                        ? "border-[#8f2929] bg-[#2a1013] font-medium text-[#f5d8d8]"
-                        : "border-[#2c1517] bg-[#11090a] text-[#9c8284] hover:text-[#dfd8cf]"
+                        ? "border-[#8b5cf6] bg-[#2a1013] font-medium text-[#f5d8d8]"
+                        : "border-[#22222a] bg-[#141418] text-[#92919c] hover:text-[#dfd8cf]"
                     }`}
                   >
                     {v.title}
@@ -200,12 +200,12 @@ export default function MobalyticsPanel({
           </div>
 
           {/* Sub-Tabs */}
-          <div className="grid grid-cols-3 border-b border-[#2c1517] bg-[#0a0607] text-xs">
+          <div className="grid grid-cols-3 border-b border-[#22222a] bg-[#0e0e12] text-xs">
             <button
               onClick={() => setTab("items")}
               className={`py-2 font-medium transition ${
                 tab === "items"
-                  ? "border-b-2 border-[#e2b66d] text-[#e2b66d]"
+                  ? "border-b-2 border-[#a78bfa] text-[#a78bfa]"
                   : "text-[#8c6e70] hover:text-[#dfd8cf]"
               }`}
             >
@@ -215,8 +215,8 @@ export default function MobalyticsPanel({
               onClick={() => setTab("skills")}
               className={`py-2 font-medium transition ${
                 tab === "skills"
-                  ? "border-b-2 border-[#dfba78] text-[#dfba78]"
-                  : "text-[#8c7470] hover:text-[#e6dfd7]"
+                  ? "border-b-2 border-[#a78bfa] text-[#a78bfa]"
+                  : "text-[#8c7470] hover:text-[#e0ded8]"
               }`}
             >
               Skills ({variant.skills.length})
@@ -225,8 +225,8 @@ export default function MobalyticsPanel({
               onClick={() => setTab("passives")}
               className={`py-2 font-medium transition ${
                 tab === "passives"
-                  ? "border-b-2 border-[#dfba78] text-[#dfba78]"
-                  : "text-[#8c7470] hover:text-[#e6dfd7]"
+                  ? "border-b-2 border-[#a78bfa] text-[#a78bfa]"
+                  : "text-[#8c7470] hover:text-[#e0ded8]"
               }`}
             >
               Passives ({variant.passives.keystones.length + variant.passives.notables.length})
@@ -234,8 +234,8 @@ export default function MobalyticsPanel({
           </div>
 
           {/* Drag Hint */}
-          <div className="border-b border-[#221113] bg-[#100809] px-3 py-1.5 text-center text-[10px] text-[#9c8985]">
-            <span className="text-[#dfba78]">Drag</span> or <span className="text-[#dfba78]">click</span> any card to ask about it
+          <div className="border-b border-[#221113] bg-[#131319] px-3 py-1.5 text-center text-[10px] text-[#92919c]">
+            <span className="text-[#a78bfa]">Drag</span> or <span className="text-[#a78bfa]">click</span> any card to ask about it
           </div>
 
           {/* Scrollable Visual Grid */}
@@ -253,16 +253,16 @@ export default function MobalyticsPanel({
                       className={`group relative flex cursor-grab flex-col items-center rounded-md border p-2.5 text-center transition active:cursor-grabbing ${
                         item.is_unique
                           ? "border-[#9c5a24]/70 bg-gradient-to-b from-[#1e1209] to-[#100906] hover:border-[#d9843b]"
-                          : "border-[#3a1c1e] bg-gradient-to-b from-[#150c0d] to-[#0c0708] hover:border-[#8f2929]"
+                          : "border-[#282834] bg-gradient-to-b from-[#150c0d] to-[#0c0708] hover:border-[#8b5cf6]"
                       }`}
                       title="Drag or click to attach to chat"
                     >
                       <GripVertical className="absolute right-1.5 top-1.5 h-3.5 w-3.5 text-[#6e5557] opacity-50 group-hover:opacity-100" />
-                      <span className="mb-1.5 rounded bg-[#090607]/80 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-[#9c8284]">
+                      <span className="mb-1.5 rounded bg-[#0c0c10]/80 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-[#92919c]">
                         {item.slot_label}
                       </span>
 
-                      <div className="flex h-16 w-16 items-center justify-center rounded border border-[#2c1517] bg-[#080506] p-1">
+                      <div className="flex h-16 w-16 items-center justify-center rounded border border-[#22222a] bg-[#0b0b0f] p-1">
                         {item.icon_url ? (
                           <img
                             src={item.icon_url}
@@ -277,7 +277,7 @@ export default function MobalyticsPanel({
 
                       <div
                         className={`mt-2 line-clamp-2 text-xs font-semibold leading-tight ${
-                          item.is_unique ? "text-[#f29f4b]" : "text-[#e2b66d]"
+                          item.is_unique ? "text-[#f29f4b]" : "text-[#a78bfa]"
                         }`}
                       >
                         {item.name}
@@ -304,32 +304,32 @@ export default function MobalyticsPanel({
                       draggable
                       onDragStart={(e) => handleDragStart(e, el)}
                       onClick={() => onSelectElement(el)}
-                      className="group cursor-grab rounded-md border border-[#3a1c1e] bg-[#12090a] p-2.5 transition hover:border-[#8f2929] active:cursor-grabbing"
+                      className="group cursor-grab rounded-md border border-[#282834] bg-[#14141a] p-2.5 transition hover:border-[#8b5cf6] active:cursor-grabbing"
                     >
                       <div className="flex items-center gap-2.5">
                         {skill.icon_url && (
                           <img
                             src={skill.icon_url}
                             alt={skill.name}
-                            className="h-9 w-9 shrink-0 rounded border border-[#4a2023] bg-[#080506] object-contain"
+                            className="h-9 w-9 shrink-0 rounded border border-[#30303e] bg-[#0b0b0f] object-contain"
                           />
                         )}
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-semibold text-[#f0e5d8]">
+                          <div className="truncate text-xs font-semibold text-[#e6e4df]">
                             {skill.name}
                           </div>
-                          <div className="text-[10px] text-[#9c8985]">
+                          <div className="text-[10px] text-[#92919c]">
                             {skill.supports.length} {skill.supports.length === 1 ? "support gem" : "support gems"}
                           </div>
                         </div>
                         <GripVertical className="h-3.5 w-3.5 text-[#6e5557] opacity-60 group-hover:opacity-100" />
                       </div>
                       {skill.supports.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1.5 border-t border-[#261315] pt-2">
+                        <div className="mt-2 flex flex-wrap gap-1.5 border-t border-[#22222a] pt-2">
                           {skill.supports.map((sub) => (
                             <span
                               key={sub.name}
-                              className="inline-flex items-center gap-1 rounded border border-[#2e1618] bg-[#0a0607] px-1.5 py-0.5 text-[10px] text-[#cfc3bc]"
+                              className="inline-flex items-center gap-1 rounded border border-[#2e1618] bg-[#0e0e12] px-1.5 py-0.5 text-[10px] text-[#cfc3bc]"
                             >
                               {sub.icon_url && (
                                 <img
@@ -353,7 +353,7 @@ export default function MobalyticsPanel({
               <div className="space-y-3">
                 {variant.passives.keystones.length > 0 && (
                   <div>
-                    <div className="mb-1.5 text-[11px] font-semibold text-[#dfba78]">
+                    <div className="mb-1.5 text-[11px] font-semibold text-[#a78bfa]">
                       Keystones
                     </div>
                     <div className="space-y-1.5">
@@ -370,9 +370,9 @@ export default function MobalyticsPanel({
                             draggable
                             onDragStart={(e) => handleDragStart(e, el)}
                             onClick={() => onSelectElement(el)}
-                            className="cursor-grab rounded border border-[#7a5828]/70 bg-[#1a120a] p-2.5 transition hover:border-[#e2b66d]"
+                            className="cursor-grab rounded border border-[#5b408c]/70 bg-[#1a120a] p-2.5 transition hover:border-[#a78bfa]"
                           >
-                            <div className="text-xs font-semibold text-[#f3dca4]">{k.name}</div>
+                            <div className="text-xs font-semibold text-[#c4b5fd]">{k.name}</div>
                             <div className="mt-0.5 text-[10px] text-[#c7b8a3]">
                               {k.stats.join(" • ")}
                             </div>
@@ -384,7 +384,7 @@ export default function MobalyticsPanel({
                 )}
 
                 <div>
-                  <div className="mb-1.5 text-[11px] font-semibold text-[#9c8985]">
+                  <div className="mb-1.5 text-[11px] font-semibold text-[#92919c]">
                     Notables ({variant.passives.notables.length})
                   </div>
                   <div className="space-y-1.5">
@@ -401,9 +401,9 @@ export default function MobalyticsPanel({
                           draggable
                           onDragStart={(e) => handleDragStart(e, el)}
                           onClick={() => onSelectElement(el)}
-                          className="cursor-grab rounded border border-[#33181a] bg-[#12090a] p-2 transition hover:border-[#8f2929]"
+                          className="cursor-grab rounded border border-[#33181a] bg-[#14141a] p-2 transition hover:border-[#8b5cf6]"
                         >
-                          <div className="text-xs font-medium text-[#e2b66d]">{n.name}</div>
+                          <div className="text-xs font-medium text-[#a78bfa]">{n.name}</div>
                           <div className="mt-0.5 line-clamp-2 text-[10px] text-[#9e8688]">
                             {n.stats.join(" • ")}
                           </div>

@@ -65,19 +65,19 @@ function GemHoverCard({
       ref={ref}
       role="tooltip"
       style={{ left: pos.left, top: pos.top, width: 320 }}
-      className="pointer-events-none fixed z-[60] space-y-2 rounded-lg border border-[#7a5828] bg-[#0c0809]/95 p-3 text-[11.5px] leading-relaxed shadow-[0_18px_48px_rgba(0,0,0,0.88)] backdrop-blur-sm"
+      className="pointer-events-none fixed z-[60] space-y-2 rounded-lg border border-[#5b408c] bg-[#0c0809]/95 p-3 text-[11.5px] leading-relaxed shadow-[0_18px_48px_rgba(0,0,0,0.88)] backdrop-blur-sm"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="font-display text-xs font-semibold text-[#f3dca4]">
+          <div className="font-display text-xs font-semibold text-[#c4b5fd]">
             {primaryName}
           </div>
           {showEnglishSub && (
-            <div className="text-[10px] text-[#9c8985]">({fallbackName})</div>
+            <div className="text-[10px] text-[#92919c]">({fallbackName})</div>
           )}
         </div>
         {detail && (
-          <span className="shrink-0 rounded bg-[#1e130b] px-1.5 py-0.5 text-[9px] uppercase text-[#e2b66d]">
+          <span className="shrink-0 rounded bg-[#1b1629] px-1.5 py-0.5 text-[9px] uppercase text-[#a78bfa]">
             {t(detail.support ? "skills.support" : "skills.skill")}
           </span>
         )}
@@ -114,15 +114,15 @@ function GuideSkills({
   const now = skills.filter((s) => s.from_level === null);
   const used = now.filter((s) => s.have === "yes").length;
   return (
-    <details className="rounded-lg border border-[#2c1517] bg-[#0e0809]/90 text-xs">
-      <summary className="flex cursor-pointer items-center gap-2 px-4 py-2.5 text-[#dfba78]">
+    <details className="rounded-lg border border-[#22222a] bg-[#121218]/90 text-xs">
+      <summary className="flex cursor-pointer items-center gap-2 px-4 py-2.5 text-[#a78bfa]">
         <BookOpen className="h-3.5 w-3.5" />
         {t("skills.guide_title")}
-        <span className="text-[#9c8985]">
+        <span className="text-[#92919c]">
           {used} / {now.length}
         </span>
       </summary>
-      <div className="grid gap-x-6 gap-y-3 border-t border-[#261315] px-4 py-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-x-6 gap-y-3 border-t border-[#22222a] px-4 py-3 sm:grid-cols-2 lg:grid-cols-3">
         {skills.map((skill, i) => {
           const lSkill = locName(skill.name);
           return (
@@ -135,7 +135,7 @@ function GuideSkills({
                 <span>
                   {lSkill}
                   {lSkill !== skill.name && (
-                    <span className="ml-1 font-normal text-[#9c8985]">({skill.name})</span>
+                    <span className="ml-1 font-normal text-[#92919c]">({skill.name})</span>
                   )}
                 </span>
                 {skill.from_level !== null && (
@@ -237,11 +237,11 @@ export default function SkillsGrid({
   return (
     <div className="space-y-4 py-3">
       {/* Support Gem Capacity Header (like Mobalytics) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#2c1517] bg-[#0e0809]/90 px-4 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#22222a] bg-[#121218]/90 px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-4">
           {gemRequirements && (
             <div className="flex items-center gap-2">
-              <span className="text-[#9c8985]">{t("skills.requirements")}</span>
+              <span className="text-[#92919c]">{t("skills.requirements")}</span>
               <span className="font-semibold text-[#e05b5b]">
                 {ts("Strength")} {gemRequirements.str ?? 0}
               </span>
@@ -262,7 +262,7 @@ export default function SkillsGrid({
       {guideSkills.length > 0 && <GuideSkills skills={guideSkills} locName={locName} />}
 
       {/* 3-Column Skill & Support Gem Cards */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="[container-type:inline-size] grid grid-cols-1 gap-3 [@container(min-width:520px)]:grid-cols-2 [@container(min-width:920px)]:grid-cols-3 [@container(min-width:1280px)]:grid-cols-4">
         {skills.map((skill, idx) => {
           const el = makeSkillElement(skill);
           const lSkill = gemDetails[skill.name]?.localized_name || locName(skill.name);
@@ -273,7 +273,7 @@ export default function SkillsGrid({
               draggable
               onDragStart={(e) => handleDragStart(e, el)}
               onClick={() => onSelectElement(el)}
-              className="group cursor-grab rounded-lg border border-[#33181a] bg-[#110a0c]/95 transition hover:border-[#8f2929] active:cursor-grabbing"
+              className="group cursor-grab rounded-lg border border-[#33181a] bg-[#110a0c]/95 transition hover:border-[#a78bfa] active:cursor-grabbing"
             >
               {/* Active Skill Header */}
               <div
@@ -284,17 +284,17 @@ export default function SkillsGrid({
                   })
                 }
                 onMouseLeave={() => setHoveredGem(null)}
-                className="flex items-center gap-3 border-b border-[#261315] px-3.5 py-3"
+                className="flex items-center gap-3 border-b border-[#22222a] px-3.5 py-3"
               >
                 <div className="relative h-10 w-10 shrink-0">
                   {skill.icon_url && (
                     <img
                       src={skill.icon_url}
                       alt={skill.name}
-                      className="h-10 w-10 rounded border border-[#4a2023] bg-[#070506] object-contain"
+                      className="h-10 w-10 rounded border border-[#30303e] bg-[#0c0c10] object-contain"
                     />
                   )}
-                  <span className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded bg-[#1d0f12] text-[10px] font-bold text-[#e2b66d] ring-1 ring-[#4a2023]">
+                  <span className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded bg-[#1d0f12] text-[10px] font-bold text-[#a78bfa] ring-1 ring-[#30303e]">
                     {idx + 1}
                   </span>
                 </div>
@@ -302,7 +302,7 @@ export default function SkillsGrid({
                   <div className="truncate text-sm font-semibold text-[#f3e8dc]">
                     {lSkill}
                     {gemLevelLabel(skill) && (
-                      <span className="ml-1.5 text-[11px] font-normal text-[#e2b66d]">
+                      <span className="ml-1.5 text-[11px] font-normal text-[#a78bfa]">
                         {gemLevelLabel(skill)}
                       </span>
                     )}
@@ -310,7 +310,7 @@ export default function SkillsGrid({
                   {showSkillEn && (
                     <div className="truncate text-[10px] text-[#8a7672]">({skill.name})</div>
                   )}
-                  <div className="text-[11px] text-[#9c8985]">
+                  <div className="text-[11px] text-[#92919c]">
                     {t("skills.supports", { n: skill.supports.length })}
                   </div>
                 </div>
@@ -320,7 +320,7 @@ export default function SkillsGrid({
               {/* Linked Support Gems */}
               <div className="space-y-2 p-3">
                 {skill.supports.length === 0 ? (
-                  <div className="py-1 text-xs text-[#6e5a57]">{t("skills.no_supports")}</div>
+                  <div className="py-1 text-xs text-[#6e6e7a]">{t("skills.no_supports")}</div>
                 ) : (
                   skill.supports.map((sub) => {
                     const lSub = gemDetails[sub.name]?.localized_name || locName(sub.name);
@@ -341,10 +341,10 @@ export default function SkillsGrid({
                           <img
                             src={sub.icon_url}
                             alt={sub.name}
-                            className="h-6 w-6 shrink-0 rounded-full border border-[#3a1c1e] bg-[#070506] object-contain"
+                            className="h-6 w-6 shrink-0 rounded-full border border-[#282834] bg-[#0c0c10] object-contain"
                           />
                         ) : (
-                          <span className="h-5 w-5 shrink-0 rounded-full border border-[#3a1c1e] bg-[#190d10]" />
+                          <span className="h-5 w-5 shrink-0 rounded-full border border-[#282834] bg-[#190d10]" />
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="truncate">{lSub}</div>
@@ -355,7 +355,7 @@ export default function SkillsGrid({
                           )}
                         </div>
                         {gemLevelLabel(sub) && (
-                          <span className="ml-auto shrink-0 text-[10px] text-[#9c8985]">
+                          <span className="ml-auto shrink-0 text-[10px] text-[#92919c]">
                             {gemLevelLabel(sub)}
                           </span>
                         )}

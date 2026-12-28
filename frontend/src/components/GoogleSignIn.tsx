@@ -69,7 +69,7 @@ export default function GoogleSignIn({ onSignedIn }: GoogleSignInProps) {
   return (
     <div className="mt-2.5 space-y-2.5 rounded-md border border-[#6b4a24] bg-[#1a1210] px-3.5 py-3 text-xs text-[#e8d9c0]">
       <div className="space-y-1">
-        <div className="font-semibold text-[#f3dca4]">{t("signin.title")}</div>
+        <div className="font-semibold text-[#c4b5fd]">{t("signin.title")}</div>
         <p className="text-[11.5px] leading-relaxed text-[#c9b8a4]">
           {t(step === "code" ? "signin.code_help" : "signin.body")}
         </p>
@@ -92,7 +92,7 @@ export default function GoogleSignIn({ onSignedIn }: GoogleSignInProps) {
               placeholder={t("signin.code_label")}
               autoComplete="off"
               spellCheck={false}
-              className="min-w-0 flex-1 basis-48 rounded border border-[#452124] bg-[#0f090a] px-2.5 py-1.5 font-mono text-[11.5px] text-[#f0e4d6] outline-none focus:border-[#9a2c2c]"
+              className="min-w-0 flex-1 basis-48 rounded border border-[#2e2e3b] bg-[#131318] px-2.5 py-1.5 font-mono text-[11.5px] text-[#f0e4d6] outline-none focus:border-[#8b5cf6]"
             />
             <button type="submit" disabled={busy || !code.trim()} className={button}>
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -103,7 +103,7 @@ export default function GoogleSignIn({ onSignedIn }: GoogleSignInProps) {
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-[11px] text-[#dfba78] hover:underline"
+            className="inline-flex items-center gap-1 text-[11px] text-[#a78bfa] hover:underline"
           >
             {t("signin.open_again")}
             <ExternalLink className="h-3 w-3" />

@@ -18,6 +18,8 @@ interface ChatToolbarProps {
   onUndo: () => void;
   /** Start a question in the input box for the player to finish. */
   onPrefill: (text: string) => void;
+  /** Open the 3-tier automatic PoB2-weighted trade search modal. */
+  onTradeSearch?: () => void;
   /** Shown at the end of the row */
   children?: ReactNode;
 }
@@ -25,14 +27,14 @@ interface ChatToolbarProps {
 /** Item and build questions, one click away from the chat input. */
 export default function ChatToolbar(props: ChatToolbarProps) {
   const { t } = useI18n();
-  const icon = "h-3.5 w-3.5 shrink-0 text-[#dfba78]";
+  const icon = "h-3.5 w-3.5 shrink-0 text-[#a78bfa]";
   const tool = (label: string, title: string, glyph: ReactNode, onClick: () => void, disabled = false) => (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#3f2023] bg-[#140b0c] px-2.5 py-1 text-[11px] font-medium text-[#e6dfd7] transition hover:border-[#dfba78] disabled:opacity-40"
+      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#2a2a36] bg-[#15151b] px-2.5 py-1 text-[11px] font-medium text-[#e0ded8] transition hover:border-[#a78bfa] disabled:opacity-40"
     >
       {glyph}
       {label}
@@ -56,7 +58,10 @@ export default function ChatToolbar(props: ChatToolbarProps) {
         t("toolbar.trade"),
         t("toolbar.trade_tip"),
         <Search className={icon} />,
-        () => props.onPrefill(t("toolbar.trade_prefill"))
+        () =>
+          props.onTradeSearch
+            ? props.onTradeSearch()
+            : props.onPrefill(t("toolbar.trade_prefill"))
       )}
       {tool(
         t("toolbar.passive_path"),

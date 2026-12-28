@@ -32,7 +32,7 @@ function rarityTextClass(rarity?: string | null): string {
     case "magic":
       return "text-[#8ea6ff]";
     default:
-      return "text-[#e6dfd7]";
+      return "text-[#e0ded8]";
   }
 }
 
@@ -54,7 +54,7 @@ function verdictStyle(verdict: OverlayComparisonResult["verdict"]): {
     case "sidegrade":
       return {
         label: "cmp.sidegrade",
-        cls: "border-[#dfba78]/45 bg-[#dfba78]/15 text-[#f2d291]",
+        cls: "border-[#a78bfa]/45 bg-[#a78bfa]/15 text-[#f2d291]",
       };
     default:
       return {
@@ -147,8 +147,8 @@ export default function ComparisonCard({
                 onClick={() => onSelectSlot(s.slot)}
                 className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium transition ${
                   comparison.matched_slot === s.slot
-                    ? "border border-[#dfba78]/60 bg-[#241612] text-[#dfba78]"
-                    : "border border-[#2f1c1e] bg-[#120a0b] text-[#9b8984] hover:text-[#efe6da]"
+                    ? "border border-[#a78bfa]/60 bg-[#241612] text-[#a78bfa]"
+                    : "border border-[#2f1c1e] bg-[#141418] text-[#9b8984] hover:text-[#efe6da]"
                 }`}
               >
                 {ts(s.label)}
@@ -159,7 +159,7 @@ export default function ComparisonCard({
             type="button"
             onClick={onClear}
             title={t("cmp.clear_tip")}
-            className="inline-flex items-center gap-1 rounded border border-[#3a2224] bg-[#140a0b] px-1.5 py-0.5 text-[10.5px] text-[#b49f99] transition hover:border-rose-500/50 hover:text-rose-200"
+            className="inline-flex items-center gap-1 rounded border border-[#3a2224] bg-[#141418] px-1.5 py-0.5 text-[10.5px] text-[#b49f99] transition hover:border-rose-500/50 hover:text-rose-200"
           >
             <Trash2 className="h-3 w-3" />
             {t("common.clear")}
@@ -240,13 +240,13 @@ export default function ComparisonCard({
 
       {/* Character DPS from the user's own PoB2 (exact) */}
       {character && character.dps_after !== null && character.dps_before !== null && (
-        <div className="rounded-lg border border-[#dfba78]/40 bg-gradient-to-b from-[#21140f] to-[#110809] p-3">
+        <div className="rounded-lg border border-[#a78bfa]/40 bg-gradient-to-b from-[#21140f] to-[#110809] p-3">
           <div className="flex items-baseline justify-between gap-2">
             <div>
               <div className="text-[10px] uppercase tracking-wider text-[#c9a86a]">
                 {t("cmp.character", { stat: character.dps_label })}
               </div>
-              <div className="font-mono text-xl font-bold text-[#f3cf88]">
+              <div className="font-mono text-xl font-bold text-[#c4b5fd]">
                 {num(Math.round(character.dps_after))}
                 <span className="ml-1.5 text-xs font-normal text-[#8e7a74]">
                   ({t("cmp.was", { n: num(Math.round(character.dps_before)) })})
@@ -331,13 +331,13 @@ export default function ComparisonCard({
         />
       )}
       {characterPending && !pendingTimedOut && (
-        <div className="rounded-lg border border-[#dfba78]/25 bg-[#120a0b] p-2.5 text-[11px] text-[#c9a86a]">
+        <div className="rounded-lg border border-[#a78bfa]/25 bg-[#141418] p-2.5 text-[11px] text-[#c9a86a]">
           <span className="animate-pulse">{t("cmp.pending_title")}</span>{" "}
           {t("cmp.pending_body")}
         </div>
       )}
       {characterPending && pendingTimedOut && (
-        <div className="rounded-lg border border-[#3a2a22] bg-[#120a0b] p-2.5 text-[11px] text-[#b49f99]">
+        <div className="rounded-lg border border-[#3a2a22] bg-[#141418] p-2.5 text-[11px] text-[#b49f99]">
           {t("cmp.pending_timeout")}
         </div>
       )}
@@ -355,7 +355,7 @@ export default function ComparisonCard({
                   </span>
                 )}
               </div>
-              <div className="font-mono text-xl font-bold text-[#f3cf88]">
+              <div className="font-mono text-xl font-bold text-[#c4b5fd]">
                 {num(dpsDelta.candidate_total)}
                 <span className="ml-1.5 text-xs font-normal text-[#8e7a74]">
                   ({t("cmp.was", { n: num(dpsDelta.equipped_total) })})
@@ -397,12 +397,12 @@ export default function ComparisonCard({
           </div>
         </div>
       ) : comparison.candidate.dps?.total_dps ? (
-        <div className="rounded-lg border border-[#4c2d23] bg-[#140a0b] p-3">
+        <div className="rounded-lg border border-[#4c2d23] bg-[#141418] p-3">
           <div className="flex items-baseline justify-between">
             <span className="text-[10px] uppercase tracking-wider text-[#9c8983]">
               {t("cmp.weapon_dps")}
             </span>
-            <span className="font-mono text-lg font-bold text-[#f3cf88]">
+            <span className="font-mono text-lg font-bold text-[#c4b5fd]">
               {num(comparison.candidate.dps.total_dps)}
             </span>
           </div>
@@ -417,7 +417,7 @@ export default function ComparisonCard({
       {/* Why there is no PoB2 character DPS (display only) */}
       {!itemOnly && !characterShown && !characterPending && characterMissing && (
         <div
-          className="rounded-lg border border-[#3a2a22] bg-[#120a0b] p-2.5 text-[11px] leading-snug text-[#b49f99]"
+          className="rounded-lg border border-[#3a2a22] bg-[#141418] p-2.5 text-[11px] leading-snug text-[#b49f99]"
           data-reason={characterMissing.code}
         >
           <span className="font-semibold text-[#c9a86a]">{t("cmp.no_character")}</span>{" "}
@@ -469,7 +469,7 @@ export default function ComparisonCard({
       {comparison.resistance_impact.length > 0 && (
         <div className="rounded-lg border border-[#352022] bg-[#110809] p-2.5">
           <div className="mb-1.5 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#b7a39c]">
-            <Shield className="h-3 w-3 text-[#dfba78]" />
+            <Shield className="h-3 w-3 text-[#a78bfa]" />
             {t("cmp.res_impact")}
           </div>
           <div className="grid grid-cols-2 gap-1.5">

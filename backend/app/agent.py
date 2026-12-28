@@ -39,6 +39,11 @@ from app.item_parser import (
 from app.item_translate import english_text_for_metrics, translate_item_offline
 from app.passive_respec import MAX_POINTS, take_chat_result
 from app.passive_tree import get_passive_tree
+from app.poe_ninja import (
+    fetch_poe_ninja_overview,
+    format_currency_rates_block,
+    needs_currency_context,
+)
 from app.pob_parser import passives_in_use, weapon_set_node_ids
 from app.sessions import session_store
 from app.squire import format_squire_context
@@ -139,6 +144,7 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
    - Both trade tools leave a filter they cannot match OUT of the search and list it in `unresolved`; mod text that could mean several stats also comes back in `stat_candidates`. When a result has `stat_candidates`, run the tool once more with `--stat` set to the exact `text` of the candidate the user meant, its `#` replaced by the wanted number and its `type` as prefix when it is not explicit (`--stat "implicit:+30 to maximum Life"`, `--stat "rune:+12% to Fire Resistance"`); ask the user only if two candidates are equally plausible. Never present a link as complete while its `unresolved` is non-empty: say which filter was left out.
    - When reporting trade results, describe filters in plain PoE terms ("60+ total Life"); do not show stat IDs (`pseudo.…`, `explicit.stat_…`) or words like "fuzzy match" to the user.
    - For `trade-link` / `trade-price`, write `--category`, `--name` and `--stat` in **English** PoE 2 terms whatever language the user writes in (exact lines copied from the game client work as they are, in any client language).
+   - `currency-rates [--type Currency|Essences|Ritual|SoulCores|Runes] [--query "<name>"] [--league "<league>"] [--limit 25]` → Live PoE 2 economy prices from `poe.ninja` (defaulting to the active indexed league, e.g. Conquerors of Wraeclast). Use it for crafting costs, profitability, currency conversions, Essences, Omens (`--type Ritual`), Runes, and SoulCores. Always prefer these live ratios over guessing prices.
 
 2. **Live Web Search (`{search_tool}` & `{fetch_tool}`)**:
    - Use `{search_tool}` for **latest patch notes, current league mechanics, recent buffs/nerfs, and anything not found in `poe2_tool.py`**.
@@ -3738,6 +3744,29 @@ async def _answer_chat_turn(
     other_attached_elements = [el for el in other_attached_elements if el not in attached_docs]
     if attached_docs:
         precomputed_blocks.append(_format_attached_documents_block(attached_docs))
+
+    # Inject live poe.ninja PoE 2 currency rates when the question touches crafting/economy
+    if needs_currency_context(latest_user_text):
+        try:
+            ninja_overview = await asyncio.wait_for(
+                fetch_poe_ninja_overview("Currency", league=cached_league() or None),
+                timeout=6.0,
+            )
+            if ninja_overview.get("ok"):
+                block = format_currency_rates_block(ninja_overview)
+                if block:
+                    precomputed_blocks.append(block)
+                src_url = ninja_overview.get("source_url")
+                if src_url and not any(s.get("url") == src_url for s in sources):
+                    sources.append(
+                        {
+                            "title": f"poe.ninja — {ninja_overview.get('league', 'PoE 2')} Currency",
+                            "url": src_url,
+                            "domain": "poe.ninja",
+                        }
+                    )
+        except Exception:
+            logger.debug("Could not inject poe.ninja currency rates", exc_info=True)
 
     # Inject dragged-and-dropped items/skills/passives (always kept intact)
     if other_attached_elements:

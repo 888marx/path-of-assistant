@@ -60,8 +60,8 @@ export default function JewelSocketList({ sockets, selected, locName, onSelect }
               onClick={() => !active && onSelect(socket.slot)}
               className={`block w-full rounded border px-2 py-1.5 text-left text-[11px] leading-snug transition ${
                 active
-                  ? "border-[#dfba78]/60 bg-[#241612]"
-                  : "border-[#2a181a] bg-[#0b0607] hover:border-[#dfba78]/35"
+                  ? "border-[#a78bfa]/60 bg-[#241612]"
+                  : "border-[#2a181a] bg-[#0b0607] hover:border-[#a78bfa]/35"
               }`}
             >
               <span className="flex items-baseline justify-between gap-2">

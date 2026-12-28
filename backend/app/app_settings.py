@@ -158,8 +158,16 @@ def current_settings() -> dict[str, Any]:
         },
         "api_keys": api_key_status(),
         "open_in_app_window": open_in_app_window if isinstance(open_in_app_window, bool) else True,
+        "auto_sync_on_level_up": auto_sync_on_level_up_enabled(),
         "ui_language": ui_language(),
     }
+
+
+AUTO_SYNC_ON_LEVEL_UP_KEY = "auto_sync_on_level_up"
+
+
+def auto_sync_on_level_up_enabled(path: Path | None = None) -> bool:
+    return bool(_read(path or trade_price.SETTINGS_FILE).get(AUTO_SYNC_ON_LEVEL_UP_KEY, False))
 
 
 class CliModelChoice(BaseModel):
@@ -185,6 +193,7 @@ class ApiKeyPatch(BaseModel):
 class SettingsPatch(BaseModel):
     trade_price_check_enabled: bool | None = None
     open_in_app_window: bool | None = None
+    auto_sync_on_level_up: bool | None = None
     ui_language: UiLanguage | None = None
     cli_provider: CliProvider | None = None
     cli_fallback_provider: CliProvider | Literal[""] | None = None  # "" = no fallback
@@ -215,6 +224,11 @@ async def update_settings_endpoint(patch: SettingsPatch) -> dict[str, Any]:
     if patch.open_in_app_window is not None:
         try:
             save_setting(OPEN_IN_APP_WINDOW_KEY, patch.open_in_app_window)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Could not save the setting: {exc}")
+    if patch.auto_sync_on_level_up is not None:
+        try:
+            save_setting(AUTO_SYNC_ON_LEVEL_UP_KEY, patch.auto_sync_on_level_up)
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not save the setting: {exc}")
     if patch.ui_language is not None:

@@ -8,12 +8,16 @@ Reading guide files was contributed by homiz400-tech (pull request 14).
 from __future__ import annotations
 
 import functools
+import html
 import io
 import json
 import re
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlparse
+
+import httpx
 
 from app.item_compare import SLOT_LABELS
 from app.pob_engine import find_pob2_install
@@ -455,3 +459,394 @@ def build_level(build: dict[str, Any] | None) -> int:
         return int(float((build or {}).get("level") or 1))
     except (TypeError, ValueError):
         return 1
+
+
+# ---------------------------------------------------------------------------
+# URL Guide Importers: Maxroll (build guides & planners) and Mobalytics
+# ---------------------------------------------------------------------------
+
+MAXROLL_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+MAXROLL_PLANNER_LOAD_URL = "https://planners.maxroll.gg/profiles/load/poe2/{planner_id}"
+
+_MAXROLL_PLANNER_RE = re.compile(
+    r"(?:maxroll\.gg/poe2/planner/|planners\.maxroll\.gg/profiles/(?:load/)?poe2/)([A-Za-z0-9]{6,20})",
+    re.I,
+)
+_HTML_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+
+_MAXROLL_SLOTS: dict[str, str] = {
+    "Weapon": "mainHand",
+    "Offhand": "offHand",
+    "Weapon2": "mainHandSwap",
+    "Offhand2": "offHandSwap",
+    "Helm": "helmet",
+    "BodyArmour": "body",
+    "Gloves": "gloves",
+    "Boots": "boots",
+    "Amulet": "amulet",
+    "Belt": "belt",
+    "Ring": "leftRing",
+    "Ring2": "rightRing",
+    "Ring3": "extraRing",
+    "Flask1": "flask1",
+    "Flask2": "flask2",
+    "Charm1": "charm1",
+    "Charm2": "charm2",
+    "Charm3": "charm3",
+}
+
+_MAXROLL_STAT_LABELS: dict[str, str] = {
+    "base_maximum_life": "Maximum Life",
+    "maximum_life_+%": "Increased Maximum Life",
+    "base_maximum_mana": "Maximum Mana",
+    "mana_regeneration_rate_+%": "Mana Regeneration",
+    "base_life_regeneration_rate_per_minute": "Life Regeneration",
+    "base_fire_damage_resistance_%": "Fire Resistance",
+    "base_cold_damage_resistance_%": "Cold Resistance",
+    "base_lightning_damage_resistance_%": "Lightning Resistance",
+    "base_chaos_damage_resistance_%": "Chaos Resistance",
+    "base_resist_all_elements_%": "All Elemental Resistances",
+    "base_movement_velocity_+%": "Movement Speed",
+    "local_attack_speed_+%": "Attack Speed",
+    "attack_speed_+%": "Attack Speed",
+    "base_cast_speed_+%": "Cast Speed",
+    "local_physical_damage_+%": "Physical Damage",
+    "local_minimum_added_physical_damage": "Added Physical Damage",
+    "local_maximum_added_physical_damage": "Added Physical Damage",
+    "local_minimum_added_fire_damage": "Added Fire Damage",
+    "local_maximum_added_fire_damage": "Added Fire Damage",
+    "local_minimum_added_cold_damage": "Added Cold Damage",
+    "local_maximum_added_cold_damage": "Added Cold Damage",
+    "local_minimum_added_lightning_damage": "Added Lightning Damage",
+    "local_maximum_added_lightning_damage": "Added Lightning Damage",
+    "local_physical_damage_reduction_rating_+%": "Armour",
+    "local_base_physical_damage_reduction_rating": "Armour",
+    "local_evasion_rating_+%": "Evasion",
+    "local_base_evasion_rating": "Evasion",
+    "local_energy_shield_+%": "Energy Shield",
+    "local_energy_shield": "Energy Shield",
+    "local_critical_strike_chance_+%": "Critical Hit Chance",
+    "critical_strike_chance_+%": "Critical Hit Chance",
+    "critical_strike_multiplier_+": "Critical Damage Bonus",
+    "additional_strength": "Strength",
+    "additional_dexterity": "Dexterity",
+    "additional_intelligence": "Intelligence",
+    "additional_all_attributes": "All Attributes",
+    "base_spirit": "Spirit",
+    "spirit_+": "Spirit",
+    "base_item_found_rarity_+%": "Item Rarity",
+}
+
+
+def _humanize_maxroll_stat(key: str) -> str:
+    raw = (key or "").strip()
+    if not raw:
+        return ""
+    if raw in _MAXROLL_STAT_LABELS:
+        return _MAXROLL_STAT_LABELS[raw]
+    cleaned = re.sub(r"^(?:local_|base_)+", "", raw, flags=re.I)
+    cleaned = re.sub(r"(?:_\+%|_%|_\+)$", "", cleaned)
+    cleaned = cleaned.replace("_", " ").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.title() if cleaned else ""
+
+
+def _extract_lexical_text(node: Any, out: list[str] | None = None) -> list[str]:
+    """Pull readable lines from Maxroll's Lexical rich-text notes JSON."""
+    if out is None:
+        out = []
+    if len(out) >= _MAX_NOTES:
+        return out
+    if isinstance(node, str):
+        flat = " ".join(node.split())
+        if flat:
+            out.append(flat)
+        return out
+    if isinstance(node, dict):
+        if node.get("type") == "text" and isinstance(node.get("text"), str):
+            text = " ".join(node["text"].split())
+            if text:
+                out.append(text)
+            return out
+        if "children" in node and isinstance(node["children"], list):
+            parts: list[str] = []
+            for child in node["children"]:
+                if isinstance(child, dict) and child.get("type") == "text" and child.get("text"):
+                    parts.append(str(child["text"]))
+                elif isinstance(child, dict) and "children" in child:
+                    if parts:
+                        line = " ".join("".join(parts).split())
+                        if line and len(out) < _MAX_NOTES:
+                            out.append(line)
+                        parts = []
+                    _extract_lexical_text(child, out)
+            if parts:
+                line = " ".join("".join(parts).split())
+                if line and len(out) < _MAX_NOTES:
+                    out.append(line)
+            return out
+        if "root" in node:
+            return _extract_lexical_text(node["root"], out)
+    elif isinstance(node, list):
+        for item in node:
+            _extract_lexical_text(item, out)
+            if len(out) >= _MAX_NOTES:
+                break
+    return out
+
+
+def _maxroll_item_base_label(raw_base: Any) -> str:
+    text = str(raw_base or "").strip()
+    if not text:
+        return ""
+    slug = text.rsplit("/", 1)[-1]
+    # Ignore opaque internal IDs like FourBodyStr8
+    if re.fullmatch(r"Four[A-Za-z0-9]+", slug):
+        return ""
+    return re.sub(r"([a-z])([A-Z])", r"\1 \2", slug).strip()
+
+
+def _maxroll_profile_skills(profile: dict[str, Any]) -> list[dict[str, Any]]:
+    skills_obj = profile.get("skills")
+    if not isinstance(skills_obj, dict):
+        return []
+    steps = skills_obj.get("steps") or []
+    if not isinstance(steps, list) or not steps:
+        return []
+    step = steps[-1] if isinstance(steps[-1], dict) else {}
+    out: list[dict[str, Any]] = []
+    for group in step.get("skills") or []:
+        if not isinstance(group, dict):
+            continue
+        gems = group.get("gems") or []
+        names = [_gem_name(g.get("id")) for g in gems if isinstance(g, dict) and g.get("id")]
+        names = [n for n in names if n]
+        if not names:
+            continue
+        out.append({"name": names[0], "levels": [0, 100], "supports": names[1:]})
+        if len(out) >= _MAX_SKILLS:
+            break
+    return out
+
+
+def parse_maxroll_planner_payload(
+    payload: dict[str, Any], *, fallback_name: str = "Maxroll Guide"
+) -> dict[str, Any]:
+    """Convert a Maxroll PoE 2 planner JSON payload into Path of Assistant's guide schema."""
+    raw_data = payload.get("data")
+    if isinstance(raw_data, str):
+        try:
+            inner = json.loads(raw_data)
+        except (ValueError, RecursionError) as exc:
+            raise ValueError("Could not decode Maxroll planner data.") from exc
+    elif isinstance(raw_data, dict):
+        inner = raw_data
+    elif isinstance(payload.get("profiles"), list):
+        inner = payload
+    else:
+        raise ValueError("Unexpected Maxroll planner response format.")
+
+    items_map = inner.get("items") if isinstance(inner.get("items"), dict) else {}
+    profiles = inner.get("profiles") if isinstance(inner.get("profiles"), list) else []
+    guide_name = str(payload.get("name") or fallback_name).strip() or fallback_name
+
+    stages: list[dict[str, Any]] = []
+    for profile in profiles[:_MAX_STAGES]:
+        if not isinstance(profile, dict):
+            continue
+        equipment = profile.get("equipment") if isinstance(profile.get("equipment"), dict) else {}
+        variants = equipment.get("variants") if isinstance(equipment.get("variants"), list) else []
+        if not variants:
+            continue
+        stage_name = str(profile.get("name") or f"Stage {len(stages) + 1}").strip()
+        for v_idx, variant in enumerate(variants[:4]):
+            if not isinstance(variant, dict):
+                continue
+            eq_items = variant.get("items") if isinstance(variant.get("items"), dict) else {}
+            slot_meta = variant.get("slotMetadata") if isinstance(variant.get("slotMetadata"), dict) else {}
+            slots: dict[str, list[dict[str, Any]]] = {}
+
+            for mx_slot, item_ref in eq_items.items():
+                paperdoll = _MAXROLL_SLOTS.get(str(mx_slot))
+                if not paperdoll:
+                    continue
+                item = items_map.get(str(item_ref))
+                if not isinstance(item, dict):
+                    continue
+                stats_dict = item.get("stats") if isinstance(item.get("stats"), dict) else {}
+                wants: list[str] = []
+                seen_wants: set[str] = set()
+                for bucket in ("explicit", "fractured", "crafted", "implicit"):
+                    b_stats = stats_dict.get(bucket)
+                    if not isinstance(b_stats, dict):
+                        continue
+                    for stat_key in b_stats.keys():
+                        label = _humanize_maxroll_stat(str(stat_key))
+                        if label and label.lower() not in seen_wants:
+                            seen_wants.add(label.lower())
+                            wants.append(label)
+
+                meta = slot_meta.get(str(mx_slot)) if isinstance(slot_meta.get(str(mx_slot)), dict) else {}
+                min_lv = int(meta.get("minLevel") or 0) if str(meta.get("minLevel") or "").isdigit() else 0
+                notes = _extract_lexical_text(meta.get("notes")) if meta.get("notes") else []
+                unique_name = ""
+                if str(item.get("rarity") or "").lower() == "unique":
+                    cand = str(item.get("name") or "").strip()
+                    if cand:
+                        unique_name = cand
+
+                slots[paperdoll] = [
+                    {
+                        "unique": unique_name,
+                        "base": _maxroll_item_base_label(item.get("base")),
+                        "levels": [min_lv, 100],
+                        "wants": wants[:10],
+                        "notes": notes[:_MAX_NOTES],
+                    }
+                ]
+
+            if not slots:
+                continue
+            v_name = str(variant.get("name") or "").strip()
+            label = (
+                f"{stage_name} — {v_name}"
+                if len(variants) > 1 and v_name and v_name.lower() != stage_name.lower()
+                else stage_name
+            )
+            stages.append(
+                {
+                    "name": label,
+                    "description": f"Imported from Maxroll ({guide_name})",
+                    "slots": slots,
+                    "skills": _maxroll_profile_skills(profile),
+                }
+            )
+
+    if not stages:
+        raise ValueError("This Maxroll planner has no equipment stages to import.")
+    return {"name": guide_name, "stages": stages, "stage": 0}
+
+
+def parse_mobalytics_build_as_guide(parsed_build: dict[str, Any]) -> dict[str, Any]:
+    """Convert a parsed Mobalytics build payload into Path of Assistant's guide schema."""
+    title = str(parsed_build.get("title") or "Mobalytics Guide").strip()
+    variants = parsed_build.get("variants") if isinstance(parsed_build.get("variants"), list) else []
+    stages: list[dict[str, Any]] = []
+
+    for idx, variant in enumerate(variants[:_MAX_STAGES]):
+        if not isinstance(variant, dict):
+            continue
+        slots: dict[str, list[dict[str, Any]]] = {}
+        for item in [*(variant.get("items") or []), *(variant.get("swap_items") or [])]:
+            if not isinstance(item, dict) or not item.get("slot"):
+                continue
+            slot = str(item["slot"])
+            raw_mods = [
+                str(m).strip()
+                for m in (item.get("modifiers") or [])
+                if str(m).strip() and not str(m).startswith("Rune:")
+            ]
+            unique_name = str(item.get("name") or "").strip() if item.get("is_unique") else ""
+            slots[slot] = [
+                {
+                    "unique": unique_name,
+                    "base": str(item.get("base_type") or "").strip(),
+                    "levels": [0, 100],
+                    "wants": raw_mods[:10],
+                    "notes": [],
+                }
+            ]
+        if not slots:
+            continue
+        skills: list[dict[str, Any]] = []
+        for sk in (variant.get("skills") or [])[:_MAX_SKILLS]:
+            if not isinstance(sk, dict) or not sk.get("name"):
+                continue
+            skills.append(
+                {
+                    "name": str(sk["name"]),
+                    "levels": [0, 100],
+                    "supports": [str(g) for g in (sk.get("supports") or []) if g],
+                }
+            )
+        stage_name = str(variant.get("title") or f"Stage {idx + 1}").strip()
+        stages.append(
+            {
+                "name": stage_name,
+                "description": f"Imported from Mobalytics ({title})",
+                "slots": slots,
+                "skills": skills,
+            }
+        )
+
+    if not stages:
+        raise ValueError("This Mobalytics build has no equipment items to import as a guide.")
+    return {"name": title, "stages": stages, "stage": 0}
+
+
+async def fetch_guide_from_url(url: str) -> dict[str, Any]:
+    """Fetch a PoE 2 build guide from a Maxroll or Mobalytics URL."""
+    cleaned = (url or "").strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Paste a valid https://maxroll.gg/poe2/... or https://mobalytics.gg/poe-2/... link.")
+    host = parsed.hostname.lower()
+
+    if host in {"maxroll.gg", "www.maxroll.gg", "planners.maxroll.gg"}:
+        planner_match = _MAXROLL_PLANNER_RE.search(cleaned)
+        fallback_name = "Maxroll Guide"
+        async with httpx.AsyncClient(
+            timeout=15.0, follow_redirects=True, headers=MAXROLL_HEADERS
+        ) as client:
+            if planner_match:
+                planner_id = planner_match.group(1)
+            elif "/poe2/build-guides/" in parsed.path.lower():
+                page_resp = await client.get(cleaned)
+                page_resp.raise_for_status()
+                html_text = page_resp.text
+                title_match = _HTML_TITLE_RE.search(html_text)
+                if title_match:
+                    raw_title = html.unescape(title_match.group(1)).split("|")[0].split("-")[0].strip()
+                    if raw_title:
+                        fallback_name = raw_title
+                embedded = _MAXROLL_PLANNER_RE.search(html_text)
+                if not embedded:
+                    raise ValueError(
+                        "No Maxroll PoE 2 planner link was found on that guide page. "
+                        "Try pasting the maxroll.gg/poe2/planner/... URL directly."
+                    )
+                planner_id = embedded.group(1)
+            else:
+                raise ValueError(
+                    "The Maxroll link must be a PoE 2 build guide (maxroll.gg/poe2/build-guides/...) "
+                    "or planner (maxroll.gg/poe2/planner/...)."
+                )
+
+            planner_resp = await client.get(
+                MAXROLL_PLANNER_LOAD_URL.format(planner_id=planner_id),
+                headers={"User-Agent": MAXROLL_HEADERS["User-Agent"], "Accept": "application/json"},
+            )
+            planner_resp.raise_for_status()
+            payload = planner_resp.json()
+            if not isinstance(payload, dict):
+                raise ValueError("Unexpected response from Maxroll planner API.")
+            return parse_maxroll_planner_payload(payload, fallback_name=fallback_name)
+
+    if host in {"mobalytics.gg", "www.mobalytics.gg"}:
+        from app.mobalytics_parser import fetch_and_parse_mobalytics_build
+
+        parsed_build = await fetch_and_parse_mobalytics_build(cleaned)
+        return parse_mobalytics_build_as_guide(parsed_build)
+
+    raise ValueError(
+        "Paste a Maxroll (maxroll.gg/poe2/...) or Mobalytics (mobalytics.gg/poe-2/...) guide link."
+    )

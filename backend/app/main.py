@@ -27,10 +27,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator, ValidationError
 
 from app.agent import active_quota_cooldowns, stream_poe2_chat
-from app.app_settings import apply_saved_cli_choices, router as app_settings_router
+from app.app_settings import (
+    apply_saved_cli_choices,
+    auto_sync_on_level_up_enabled,
+    router as app_settings_router,
+)
 from app.build_guide import (
     MAX_UPLOAD_BYTES,
     build_level,
+    fetch_guide_from_url,
     format_guide_context,
     guide_view,
     parse_guide,
@@ -58,7 +63,7 @@ from app.item_compare import (
     normalise_slot,
 )
 from app.item_parser import NOT_AN_ITEM_MESSAGE, looks_like_item_copy, parse_poe2_items, parse_single_item
-from app.item_ratings import rate_equipped_items
+from app.item_ratings import extract_passive_focus, rate_equipped_items
 from app.item_translate import (
     TRANSLATE_TIMEOUT_S,
     is_english_item,
@@ -72,6 +77,7 @@ from app.mobalytics_parser import MobalyticsBlockedError, fetch_and_parse_mobaly
 from app.overlay_state import overlay_hub
 from app.passive_tree import get_passive_tree
 from app.poe_account import character_response_hash, poe_account
+from app.poe_ninja import CATEGORY_SPECS, fetch_poe_ninja_overview, search_poe_ninja_all
 from app.pob_engine import installed_pob2_stamp, pob_engine
 from app.pob_parser import (
     POB_SLOT_MAP,
@@ -110,18 +116,53 @@ from app.updater import (
     schedule_update_on_close,
     trigger_restart,
 )
-from app.weighted_trade import slot_trade_link
+from app.weighted_trade import slot_trade_link, tiered_slot_trade_search
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
 
+LEVEL_UP_SYNC_COOLDOWN_S = 60.0
+
+
 async def _client_log_poll_loop() -> None:
     """Background 1.5s read-only tailer for PoE 2 Client.txt (100% ToS-safe)."""
+    seen_levels: dict[str, int] = {}
+    last_level_sync_at = 0.0
     while True:
         try:
-            overlay_hub.poll_client_log()
+            state = overlay_hub.poll_client_log()
+            char_name = str(state.get("character_name") or "").strip() if isinstance(state, dict) else ""
+            raw_level = state.get("level") if isinstance(state, dict) else 0
+            level = int(raw_level or 0)
+            if char_name and level > 0:
+                prev_level = seen_levels.get(char_name)
+                if prev_level is None:
+                    seen_levels[char_name] = level
+                elif level > prev_level:
+                    seen_levels[char_name] = level
+                    now = time.monotonic()
+                    if (
+                        auto_sync_on_level_up_enabled()
+                        and (now - last_level_sync_at) >= LEVEL_UP_SYNC_COOLDOWN_S
+                        and poe_account.status().get("logged_in")
+                    ):
+                        last_level_sync_at = now
+                        try:
+                            synced = await _sync_poe_character(char_name, None)
+                            sess = synced.get("session") or {}
+                            overlay_hub.publish(
+                                "pob_build_synced",
+                                {
+                                    "session_id": sess.get("id"),
+                                    "title": synced.get("title"),
+                                    "reason": "level_up",
+                                },
+                            )
+                            logger.info("Auto-synced %s after level-up to %d", char_name, level)
+                        except Exception:
+                            logger.debug("Level-up auto-sync failed for %s", char_name, exc_info=True)
         except Exception:
             logger.debug("Client.txt poll iteration failed", exc_info=True)
         await asyncio.sleep(1.5)
@@ -664,19 +705,51 @@ async def _audit_items(build_xml: str) -> dict[str, Any]:
     return audit
 
 
-def _ratings_key(build_xml: str) -> str:
-    """Ratings depend on the build, on how this app version rates and on what the installed PoB2 calculates."""
-    parts = (app.version, installed_pob2_stamp(), build_xml)
+def _ratings_key(build_xml: str, guide_sig: str = "") -> str:
+    """Ratings depend on the build, guide, rating version, and what the installed PoB2 calculates."""
+    parts = (app.version, "v2-explain", guide_sig, installed_pob2_stamp(), build_xml)
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
+
+
+def _session_rating_context(
+    session_id: str,
+) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+    session = session_store.get_session(session_id)
+    if not session:
+        return "", None, None
+    loaded = session.get("loaded_build")
+    try:
+        guide = session_store.get_guide(session if session.get("id") else {**session, "id": session_id})
+    except Exception:
+        guide = None
+    guide_slots: dict[str, Any] | None = None
+    guide_sig = ""
+    if guide:
+        guide_sig = f"{guide.get('name', '')}:{guide.get('stage', 0)}"
+        try:
+            guide_slots = guide_view(guide, loaded).get("slots")
+        except Exception:
+            guide_slots = None
+    passive_focus = extract_passive_focus(loaded) or None
+    return guide_sig, guide_slots, passive_focus
 
 
 @app.post("/api/item-ratings")
 async def item_ratings_endpoint(req: ItemRatingsRequest):
     """Rate every equipped item of a session's PoB2 build with the user's installed PoB2."""
     build_xml = _session_build_xml(req.session_id)
-    key = _ratings_key(build_xml)
+    guide_sig, guide_slots, passive_focus = _session_rating_context(req.session_id)
+    key = _ratings_key(build_xml, guide_sig)
     audit = await _audit_items(build_xml)
-    rated = await asyncio.to_thread(rate_equipped_items, audit, functools.partial(pob_engine.try_mods, build_xml))
+    rated = await asyncio.to_thread(
+        functools.partial(
+            rate_equipped_items,
+            audit,
+            functools.partial(pob_engine.try_mods, build_xml),
+            guide_slots=guide_slots,
+            passive_focus=passive_focus,
+        )
+    )
     session_store.save_item_ratings(key, rated)
     return rated
 
@@ -690,7 +763,8 @@ async def saved_item_ratings_endpoint(session_id: str = Query(..., max_length=10
         if exc.status_code == 400:  # a chat without a PoB2 build simply has no ratings
             return {"items": None}
         raise
-    return session_store.get_item_ratings(_ratings_key(build_xml)) or {"items": None}
+    guide_sig, _, _ = _session_rating_context(session_id)
+    return session_store.get_item_ratings(_ratings_key(build_xml, guide_sig)) or {"items": None}
 
 
 @app.post("/api/item-upgrade")
@@ -758,6 +832,28 @@ async def get_build_guide_endpoint(session_id: str = Query(..., max_length=100),
     session = _guide_session(session_id)
     guide = session_store.get_guide(session)
     return {"guide": guide_view(guide, session.get("loaded_build"), variant) if guide else None}
+
+
+class GuideUrlRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    url: str = Field(..., min_length=8, max_length=2000)
+
+
+@app.post("/api/build-guide/url")
+async def import_build_guide_url_endpoint(req: GuideUrlRequest):
+    """Import a PoE 2 build guide from a Maxroll or Mobalytics URL."""
+    session = _guide_session(req.session_id)
+    try:
+        guide = await fetch_guide_from_url(req.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except MobalyticsBlockedError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not fetch guide from URL: {exc}") from exc
+    guide["stage"] = suggest_stage(guide, build_level(session.get("loaded_build")))
+    session_store.set_guide(session, guide)
+    return {"guide": guide_view(guide, session.get("loaded_build"))}
 
 
 @app.post("/api/build-guide")
@@ -2754,6 +2850,43 @@ class CraftEvaluateRequest(BaseModel):
     slot: str | None = None
 
 
+@app.get("/api/economy/categories")
+async def economy_categories_endpoint():
+    return {"categories": list(CATEGORY_SPECS)}
+
+
+@app.get("/api/economy/search")
+async def economy_search_endpoint(
+    q: str = Query(..., min_length=1),
+    league: str | None = Query(default=None),
+    limit: int = Query(default=80, ge=1, le=200),
+    refresh: bool = Query(default=False),
+):
+    return await search_poe_ninja_all(
+        query=q,
+        league=league,
+        limit=limit,
+        force=refresh,
+    )
+
+
+@app.get("/api/economy/currency")
+async def economy_currency_endpoint(
+    type: str = Query(default="Currency"),
+    league: str | None = Query(default=None),
+    query: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=200),
+    refresh: bool = Query(default=False),
+):
+    return await fetch_poe_ninja_overview(
+        overview_type=type,
+        league=league,
+        query=query,
+        limit=limit,
+        force=refresh,
+    )
+
+
 @app.get("/api/craft/bases")
 async def craft_bases_endpoint():
     return await asyncio.to_thread(list_craft_bases)
@@ -2788,6 +2921,42 @@ async def craft_odds_endpoint(req: CraftOddsRequest):
         tier=req.tier,
         omens=req.omens,
         essence_id=req.essence_id,
+    )
+
+
+class TradePriceTier(BaseModel):
+    label: str = Field(..., min_length=1, max_length=40)
+    max_price: float = Field(..., gt=0)
+    currency: Literal["exalted", "divine", "chaos"] = "exalted"
+
+
+class TieredTradeSearchRequest(BaseModel):
+    session_id: str
+    slot: str
+    tiers: list[TradePriceTier] = Field(..., min_length=1, max_length=5)
+    league: str | None = None
+    max_level: int | None = None
+
+
+@app.post("/api/trade/tiered-search")
+async def tiered_trade_search_endpoint(req: TieredTradeSearchRequest):
+    session = session_store.get_session(req.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    loaded = session.get("loaded_build") or {}
+    xml_text = read_build_xml(loaded.get("pob_xml_path"))
+    if not xml_text:
+        raise HTTPException(
+            status_code=400,
+            detail="No PoB2 build XML is loaded in this session. Sync or import a character first.",
+        )
+    return await tiered_slot_trade_search(
+        xml_text,
+        req.slot,
+        [t.model_dump() for t in req.tiers],
+        build_trade_search_link,
+        league=req.league,
+        max_level=req.max_level,
     )
 
 

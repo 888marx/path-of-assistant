@@ -1066,6 +1066,9 @@ export interface ItemRating {
   reasons: string[];
   mods: ItemRatingMod[];
   impact: { label: string; text: string }[] | null;
+  explanation?: string;
+  synergies?: string[];
+  guide_note?: string | null;
 }
 
 export interface ItemUpgrade {
@@ -1277,6 +1280,13 @@ export async function uploadBuildGuide(sessionId: string, file: File) {
     session_id: sessionId,
     filename: file.name,
     content_base64: dataUrl.slice(dataUrl.indexOf(",") + 1),
+  });
+}
+
+export function importBuildGuideFromUrl(sessionId: string, url: string) {
+  return postGuide("/url", {
+    session_id: sessionId,
+    url: url.trim(),
   });
 }
 
@@ -1584,4 +1594,160 @@ export async function evaluateCraftedItem(payload: {
     throw new Error(typeof body?.detail === "string" ? body.detail : `PoB2 evaluation failed (${res.status})`);
   }
   return body;
+}
+
+// --- Tiered Automatic Trade Search ---
+
+export interface TradePriceTier {
+  label: string;
+  max_price: number;
+  currency: "exalted" | "divine" | "chaos";
+}
+
+export interface TradePossibility {
+  id: string;
+  title: string;
+  focus: "balanced" | "offense" | "defence" | string;
+  target_mods: string[];
+  url: string | null;
+  error?: string | null;
+  message?: string | null;
+  unresolved?: string[];
+}
+
+export interface TieredTradeTierResult {
+  label: string;
+  max_price: number;
+  currency: string;
+  possibilities: TradePossibility[];
+}
+
+export interface TieredTradeSearchResponse {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  slot?: string;
+  category?: string;
+  top_mods?: string[];
+  tiers?: TieredTradeTierResult[];
+}
+
+export async function runTieredTradeSearch(payload: {
+  session_id: string;
+  slot: string;
+  tiers: TradePriceTier[];
+  league?: string | null;
+  max_level?: number | null;
+}): Promise<TieredTradeSearchResponse> {
+  const res = await fetch(`${API_BASE}/api/trade/tiered-search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Tiered trade search failed (${res.status})`);
+  }
+  return body;
+}
+
+// --- poe.ninja PoE 2 Economy ---
+
+export interface PoeNinjaCurrencyItem {
+  id: string;
+  name: string;
+  category: string;
+  category_id?: string;
+  category_label?: string;
+  group?: string;
+  details_id: string;
+  base_type?: string | null;
+  variant?: string | null;
+  image?: string | null;
+  divine_value: number;
+  exalted_value: number;
+  chaos_value: number;
+  volume_divine: number;
+  listing_count?: number | null;
+  corrupted?: boolean;
+  change_7d_pct?: number | null;
+}
+
+export interface PoeNinjaCurrencyOverview {
+  ok: boolean;
+  source: string;
+  source_url?: string;
+  league?: string;
+  league_slug?: string;
+  type?: string;
+  label?: string;
+  group?: string;
+  fetched_at?: number;
+  stale?: boolean;
+  core_rates?: {
+    divine_to_exalted: number;
+    divine_to_chaos: number;
+    chaos_to_exalted: number;
+  };
+  items?: PoeNinjaCurrencyItem[];
+  error?: string;
+  message?: string;
+}
+
+export interface PoeNinjaSearchResponse {
+  ok: boolean;
+  source: string;
+  league?: string;
+  league_slug?: string;
+  query?: string;
+  matched_categories?: string[];
+  total_matches?: number;
+  stale?: boolean;
+  core_rates?: {
+    divine_to_exalted: number;
+    divine_to_chaos: number;
+    chaos_to_exalted: number;
+  };
+  items?: PoeNinjaCurrencyItem[];
+  error?: string;
+  message?: string;
+}
+
+export async function fetchPoeNinjaCurrency(params?: {
+  type?: string;
+  league?: string;
+  query?: string;
+  limit?: number;
+  refresh?: boolean;
+}): Promise<PoeNinjaCurrencyOverview> {
+  const sp = new URLSearchParams();
+  if (params?.type) sp.set("type", params.type);
+  if (params?.league) sp.set("league", params.league);
+  if (params?.query) sp.set("query", params.query);
+  if (params?.limit) sp.set("limit", String(params.limit));
+  if (params?.refresh) sp.set("refresh", "true");
+  const qs = sp.toString();
+  const res = await fetch(`${API_BASE}/api/economy/currency${qs ? `?${qs}` : ""}`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch poe.ninja currency rates (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function searchPoeNinjaAll(params: {
+  q: string;
+  league?: string;
+  limit?: number;
+  refresh?: boolean;
+}): Promise<PoeNinjaSearchResponse> {
+  const sp = new URLSearchParams();
+  sp.set("q", params.q);
+  if (params.league) sp.set("league", params.league);
+  if (params.limit) sp.set("limit", String(params.limit));
+  if (params.refresh) sp.set("refresh", "true");
+  const res = await fetch(`${API_BASE}/api/economy/search?${sp.toString()}`);
+  if (!res.ok) {
+    throw new Error(`Failed to search poe.ninja economy (${res.status})`);
+  }
+  return res.json();
 }

@@ -8,7 +8,7 @@ import { type MessageKey, errorText } from "@/lib/translate";
 
 const VERDICTS: Record<OverlayItemValue["verdict"], { label: MessageKey; cls: string }> = {
   keep: { label: "value.keep", cls: "border-emerald-500/45 bg-emerald-500/15 text-emerald-300" },
-  check: { label: "value.check", cls: "border-[#dfba78]/45 bg-[#dfba78]/15 text-[#f2d291]" },
+  check: { label: "value.check", cls: "border-[#a78bfa]/45 bg-[#a78bfa]/15 text-[#f2d291]" },
   sell: { label: "value.sell", cls: "border-zinc-500/40 bg-zinc-500/15 text-zinc-200" },
 };
 
@@ -93,7 +93,7 @@ export default function ItemValueSection({ value, rawText }: ItemValueSectionPro
           type="button"
           onClick={handlePrice}
           disabled={checking}
-          className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-[#5c392a] bg-[#1b0f11] px-2.5 py-1 text-[11px] font-medium text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
+          className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-[#5c392a] bg-[#1b0f11] px-2.5 py-1 text-[11px] font-medium text-[#a78bfa] transition hover:border-[#a78bfa] disabled:opacity-50"
         >
           {checking ? <Loader2 className="h-3 w-3 animate-spin" /> : <Coins className="h-3 w-3" />}
           {t("value.price_button")}
@@ -103,7 +103,7 @@ export default function ItemValueSection({ value, rawText }: ItemValueSectionPro
         <div className="mt-2 text-[11.5px] leading-snug text-[#d6c9bf]" data-price>
           {price.price && price.cheapest_price ? (
             <>
-              <strong className="font-mono text-[#f3cf88]">
+              <strong className="font-mono text-[#c4b5fd]">
                 {t("value.price_cheapest", { price: amount(price.cheapest_price.amount, price.cheapest_price.currency) })}
               </strong>{" "}
               {t("value.price_median", {
@@ -126,7 +126,7 @@ export default function ItemValueSection({ value, rawText }: ItemValueSectionPro
           href={price.url}
           target="_blank"
           rel="noreferrer"
-          className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#dfba78] hover:underline"
+          className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#a78bfa] hover:underline"
         >
           <ExternalLink className="h-3 w-3" />
           {t("value.price_link")}

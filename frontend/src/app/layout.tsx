@@ -19,7 +19,7 @@ export default function RootLayout({
       lang="en"
       className="dark"
     >
-      <body className="bg-[#060506] font-sans text-[#eae3db] antialiased selection:bg-[#9a2c2c]/40 selection:text-[#f7ead9]">
+      <body className="bg-[#0a0a0c] font-sans text-[#eae8e3] antialiased selection:bg-[#8b5cf6]/30 selection:text-[#f8f6f2]">
         <I18nProvider>{children}</I18nProvider>
       </body>
     </html>

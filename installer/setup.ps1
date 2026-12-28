@@ -374,6 +374,18 @@ function Find-PoB2Install {
     return $null
 }
 
+function Find-PoB2Exe {
+    param([string]$PoB2Dir)
+    if (-not $PoB2Dir -or -not (Test-Path $PoB2Dir)) { return $null }
+    foreach ($name in @("Path of Building-PoE2.exe", "Path of Building.exe")) {
+        $cand = Join-Path $PoB2Dir $name
+        if (Test-Path $cand -PathType Leaf) { return $cand }
+    }
+    $any = Get-ChildItem -Path $PoB2Dir -Filter "Path of Building*.exe" -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($any) { return $any.FullName }
+    return $null
+}
+
 function Install-PoB2Portable {
     $dest = Join-Path $env:LOCALAPPDATA "Programs\Path of Building Community (PoE2)"
     $zipUrl = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/latest/download/PathOfBuildingCommunity-PoE2-Portable.zip"
@@ -541,8 +553,8 @@ if ($pob2Dir) {
     if ($savedBuild) {
         Write-Ok "Saved character found ($(Split-Path -Leaf $savedBuild)) — Path of Assistant will auto-load it."
     } elseif (-not $NoPause) {
-        $pob2Exe = Join-Path $pob2Dir "Path of Building.exe"
-        if (Test-Path $pob2Exe) {
+        $pob2Exe = Find-PoB2Exe -PoB2Dir $pob2Dir
+        if ($pob2Exe) {
             Write-Host ""
             Write-Host "  No saved PoB2 character was found yet." -ForegroundColor Cyan
             Write-Host "  Path of Building 2 can open now so you can authorize with Path of Exile once," -ForegroundColor Gray
@@ -569,6 +581,8 @@ if ($pob2Dir) {
                     Write-Info "No character saved yet. Whenever you save one in PoB2 (Ctrl+S), Path of Assistant will pick it up automatically."
                 }
             }
+        } else {
+            Write-Log "PoB2 executable not found in $pob2Dir."
         }
     }
 } else {

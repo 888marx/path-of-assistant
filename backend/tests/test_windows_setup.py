@@ -149,3 +149,52 @@ def test_first_setup_asks_for_the_ai(tmp_path, answers, clis, chosen, said):
     text = env_file.read_text(encoding="utf-8")
     assert f"CLI_PROVIDER={chosen}\n" in text.replace("\r\n", "\n")
     assert "AGY_AUTO_MODEL=gemini-4-hydrogen-medium" in text
+
+
+POB2_EXE_HARNESS = r"""
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:POA_SETUP, [ref]$null, [ref]$null)
+$fn = $ast.Find({
+    param($n)
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Find-PoB2Exe"
+}, $true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$result = Find-PoB2Exe -PoB2Dir $env:POA_POB2_DIR
+[System.IO.File]::WriteAllText($env:POA_RESULT, $(if ($result) { $result } else { "" }))
+"""
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (["Path of Building-PoE2.exe", "Update.exe"], "Path of Building-PoE2.exe"),
+        (["Path of Building.exe", "Update.exe"], "Path of Building.exe"),
+        (["Update.exe"], None),
+    ],
+)
+def test_find_pob2_exe(tmp_path, files, expected):
+    pob_dir = tmp_path / "pob2"
+    pob_dir.mkdir()
+    for name in files:
+        (pob_dir / name).write_bytes(b"")
+    script = tmp_path / "pob2_exe.ps1"
+    script.write_text(POB2_EXE_HARNESS)
+    result = tmp_path / "result.txt"
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        env={
+            **os.environ,
+            "POA_SETUP": str(SETUP_PS1),
+            "POA_POB2_DIR": str(pob_dir),
+            "POA_RESULT": str(result),
+        },
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=60,
+    )
+    assert result.exists(), proc.stderr
+    actual = result.read_text(encoding="utf-8")
+    if expected is None:
+        assert actual == ""
+    else:
+        assert Path(actual) == pob_dir / expected

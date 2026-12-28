@@ -42,7 +42,6 @@ import httpx
 
 from app.tools import trade as _trade
 from app.tools.trade import HEADERS, TRADE_SITE, build_trade_query, load_trade_data
-from app.tools.trade_market import rank_listings
 
 SEARCH_URL = TRADE_SITE + "/api/trade2/search/poe2/{league}"
 FETCH_URL = TRADE_SITE + "/api/trade2/fetch/{ids}?query={query_id}"
@@ -790,7 +789,6 @@ async def _locked_price_check(
             return remember({
                 **base, "summary": "No listings match these filters right now.", "total": 0,
                 "price": None, "cheapest_price": None, "other_currencies": [], "cheapest": [],
-                "listings": [],
                 "reliability": {"listings": 0, "listings_read": 0, "low_confidence": True, "partial": False,
                                 "mixed_currency": False, "main_currency_share": None},
                 "disclosure": DISCLOSURE,
@@ -820,9 +818,6 @@ async def _locked_price_check(
     return remember({
         **base,
         **summarize_listings(items, total, partial=partial),
-        # The cheapest listings as buyable deals: seller, asking price, mods and a
-        # scoped buy link each, best deal first (see trade_market.rank_listings).
-        "listings": rank_listings(items, link),
         "note": "Asking prices of live listings (instant buyout / in person), cheapest first; not completed sales.",
         "disclosure": DISCLOSURE,
     })

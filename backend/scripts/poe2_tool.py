@@ -41,9 +41,6 @@ Usage (from backend/):
       search ranks items by the sum. `link_type` is "pob2_weighted", or "mod_filters" when PoB2 could not do it
       (`weighted_unavailable` says why) and the link holds only the filters given here.
   python scripts/poe2_tool.py trade-price <same filters as trade-link>   (live price check; refuses near the API rate limit)
-      Also ranks the cheapest listings into buyable deals (`listings`, best first): each has `seller`, asking `price`,
-      the item's `mods`, `matched_wanted` mods, and a `buy_link` scoped to that listing (the trade happens in game;
-      contact the seller). Use it to propose the best deal, not just the price.
   python scripts/poe2_tool.py equip-compared --session <session id> [--slot left|right] [--api http://127.0.0.1:8765]
 
 trade-price is opt-in and off by default: it uses the trade site's undocumented API (api/trade2), which

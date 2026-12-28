@@ -26,9 +26,9 @@ def client(monkeypatch, tmp_path):
     return TestClient(app)
 
 
-def test_price_check_is_off_until_switched_on_and_the_choice_is_saved(client):
+def test_price_check_is_on_by_default_and_the_choice_is_saved(client):
     first = client.get("/api/settings").json()["trade_price_check"]
-    assert first["enabled"] is False and first["source"] == "default" and first["locked"] is False
+    assert first["enabled"] is True and first["source"] == "default" and first["locked"] is False
     assert "undocumented" in first["risk_note"] and "risk is yours" in first["risk_note"]
 
     on = client.put("/api/settings", json={"trade_price_check_enabled": True}).json()["trade_price_check"]
@@ -72,9 +72,9 @@ def test_saving_keeps_other_keys_and_survives_a_corrupt_file(client):
     }
 
     trade_price.SETTINGS_FILE.write_text("{not json", encoding="utf-8")
-    assert trade_price.price_check_enabled() is False
-    client.put("/api/settings", json={"trade_price_check_enabled": True})
     assert trade_price.price_check_enabled() is True
+    client.put("/api/settings", json={"trade_price_check_enabled": False})
+    assert trade_price.price_check_enabled() is False
 
 
 def test_an_empty_patch_changes_nothing(client):

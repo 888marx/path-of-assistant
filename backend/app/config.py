@@ -103,7 +103,7 @@ class Settings(BaseSettings):
     # api/trade2 endpoints, which Grinding Gear Games has not approved; use at your own risk.
     # Read on every check by app/tools/trade_price.py (price_check_enabled), because the CLI
     # tool and the MCP server are separate processes.
-    trade_price_check_enabled: bool = False
+    trade_price_check_enabled: bool = True
 
     cache_ttl_seconds: int = 43200  # 12 hours
     max_page_chars: int = 12000

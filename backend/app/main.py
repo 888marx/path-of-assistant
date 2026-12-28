@@ -71,6 +71,7 @@ from app.item_translate import (
     translate_item_to_english,
 )
 from app.item_upgrades import find_upgrades
+from app.live_trade_ranker import rank_live_listings
 from app.item_value import assess_item, price_spec
 from app.passive_respec import MAX_POINTS, passive_respec, remember_for_chat
 from app.mobalytics_parser import (
@@ -2968,6 +2969,42 @@ class TieredTradeSearchRequest(BaseModel):
     tiers: list[TradePriceTier] = Field(..., min_length=1, max_length=5)
     league: str | None = None
     max_level: int | None = None
+
+
+class RankLiveListingsRequest(BaseModel):
+    session_id: str
+    slot: str
+    focus: Literal["balanced", "offense", "defence"] = "balanced"
+    max_price: float = Field(..., gt=0)
+    currency: Literal["exalted", "divine", "chaos"] = "exalted"
+    league: str | None = None
+    max_level: int | None = None
+    max_listings: int = Field(default=8, ge=1, le=10)
+
+
+@app.post("/api/trade/rank-listings")
+async def rank_live_listings_endpoint(req: RankLiveListingsRequest):
+    session = session_store.get_session(req.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    loaded = session.get("loaded_build") or {}
+    xml_text = read_build_xml(loaded.get("pob_xml_path"))
+    if not xml_text:
+        raise HTTPException(
+            status_code=400,
+            detail="No PoB2 build XML is loaded in this session. Sync or import a character first.",
+        )
+    return await rank_live_listings(
+        xml_text,
+        req.slot,
+        req.focus,
+        req.max_price,
+        req.currency,
+        pob_engine,
+        league=req.league,
+        max_level=req.max_level,
+        max_listings=req.max_listings,
+    )
 
 
 @app.post("/api/trade/tiered-search")

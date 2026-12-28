@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -454,14 +453,6 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                     style={{ height: 18, width: 18 }}
                   />
                 </button>
-              </div>
-
-              <div className="mt-3 flex gap-2 rounded border border-[#5b408c]/60 bg-[#1a1526] px-3 py-2.5 text-xs leading-relaxed text-[#c4b5fd]">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#a78bfa]" />
-                <div>
-                  <span className="font-semibold">{t("settings.risk")} </span>
-                  {ts(price.risk_note)}
-                </div>
               </div>
 
               <p className="mt-2.5 text-[11px] text-[#8a7672]">

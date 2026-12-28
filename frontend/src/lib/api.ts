@@ -1772,3 +1772,71 @@ export async function searchPoeNinjaAll(params: {
   }
   return res.json();
 }
+
+// --- Live Trade Listing Ranking in PoB2 ---
+
+export interface RankedLiveListing {
+  id: string;
+  name: string;
+  base_type: string;
+  rarity: string;
+  icon?: string | null;
+  corrupted?: boolean;
+  ilvl?: number | null;
+  price: { amount?: number | null; currency?: string; text: string };
+  seller: string;
+  whisper: string;
+  mods: string[];
+  trade_url?: string | null;
+  verdict?: string;
+  dps_before?: number;
+  dps_after?: number;
+  dps_pct?: number | null;
+  ehp_before?: number;
+  ehp_after?: number;
+  ehp_pct?: number | null;
+  attributes_short?: Record<string, number> | null;
+  changes?: Record<string, number>;
+}
+
+export interface RankLiveListingsResponse {
+  ok: boolean;
+  slot?: string;
+  focus?: string;
+  league?: string;
+  url?: string;
+  total?: number;
+  fetched_count?: number;
+  evaluated_count?: number;
+  disclosure?: string;
+  warnings?: string[];
+  ranked?: RankedLiveListing[];
+  error?: string;
+  message?: string;
+}
+
+export async function rankLiveTradeListings(payload: {
+  session_id: string;
+  slot: string;
+  focus: "balanced" | "offense" | "defence";
+  max_price: number;
+  currency: "exalted" | "divine" | "chaos";
+  league?: string | null;
+  max_level?: number | null;
+  max_listings?: number;
+}): Promise<RankLiveListingsResponse> {
+  const res = await fetch(`${API_BASE}/api/trade/rank-listings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(
+      typeof body?.detail === "string"
+        ? body.detail
+        : `Live listing ranking failed (${res.status})`
+    );
+  }
+  return body;
+}

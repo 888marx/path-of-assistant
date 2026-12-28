@@ -443,10 +443,12 @@ def test_price_check_refuses_when_a_filter_could_not_be_matched():
 # --- opt-in switch -----------------------------------------------------------------------
 
 
-def test_the_price_check_is_off_by_default_and_sends_nothing(monkeypatch):
+def test_the_price_check_is_on_by_default_and_disabled_sends_nothing(monkeypatch):
     monkeypatch.delenv(trade_price.ENABLE_ENV)
     monkeypatch.setattr(trade_price, "load_trade_data", _no_network)
     monkeypatch.setattr(trade_price, "_memory_trade_data", lambda: None)
+    assert trade_price.price_check_enabled() is True
+    monkeypatch.setenv(trade_price.ENABLE_ENV, "false")
     assert trade_price.price_check_enabled() is False
     calls: list[httpx.Request] = []
 
@@ -474,11 +476,11 @@ def test_the_switch_is_read_from_the_environment_or_backend_env_file(monkeypatch
     env_file = tmp_path / ".env"
     monkeypatch.setattr(trade_price, "ENV_FILE", env_file)
     monkeypatch.delenv(trade_price.ENABLE_ENV)
-    assert trade_price.price_check_enabled() is False  # no file, no variable
-    env_file.write_text("CLI_PROVIDER=agy\n# TRADE_PRICE_CHECK_ENABLED=true\n", encoding="utf-8")
-    assert trade_price.price_check_enabled() is False  # a commented-out line does not count
-    env_file.write_text("CLI_PROVIDER=agy\nTRADE_PRICE_CHECK_ENABLED=true\n", encoding="utf-8")
-    assert trade_price.price_check_enabled() is True
+    assert trade_price.price_check_enabled() is True  # no file, no variable -> on by default
+    env_file.write_text("CLI_PROVIDER=agy\n# TRADE_PRICE_CHECK_ENABLED=false\n", encoding="utf-8")
+    assert trade_price.price_check_enabled() is True  # a commented-out line does not count
+    env_file.write_text("CLI_PROVIDER=agy\nTRADE_PRICE_CHECK_ENABLED=false\n", encoding="utf-8")
+    assert trade_price.price_check_enabled() is False
     env_file.write_text('TRADE_PRICE_CHECK_ENABLED="True"  # opted in\n', encoding="utf-8")
     assert trade_price.price_check_enabled() is True
     monkeypatch.setenv(trade_price.ENABLE_ENV, "0")  # the process environment wins over the file
@@ -488,13 +490,13 @@ def test_the_switch_is_read_from_the_environment_or_backend_env_file(monkeypatch
     assert trade_price.price_check_enabled() is True
 
 
-def test_the_setting_exists_in_config_and_is_off_by_default(monkeypatch):
+def test_the_setting_exists_in_config_and_is_on_by_default(monkeypatch):
     from app.config import Settings
 
     monkeypatch.delenv(trade_price.ENABLE_ENV)
-    assert Settings(_env_file=None).trade_price_check_enabled is False
-    monkeypatch.setenv(trade_price.ENABLE_ENV, "true")
     assert Settings(_env_file=None).trade_price_check_enabled is True
+    monkeypatch.setenv(trade_price.ENABLE_ENV, "false")
+    assert Settings(_env_file=None).trade_price_check_enabled is False
 
 
 # --- nothing is sent when the answer is already known -------------------------------------

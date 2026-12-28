@@ -117,6 +117,30 @@ def test_small_pob2_dps_change_ignores_weapon_dps_for_the_verdict():
     assert res_ring["deltas"]["character"]["pob_slot"] == "Ring 2"
 
 
+@pytest.mark.parametrize(
+    ("base", "after", "dps", "verdict", "warning"),
+    [
+        ((60, 50), (45, 50), 130.0, "sidegrade", "45 of 50"),  # the swap takes away what gear or gems need
+        ((60, 50), (60, 70), 130.0, "sidegrade", "60 of 70"),  # the new item needs more than there is
+        ((60, 50), (45, 50), 70.0, "downgrade", "45 of 50"),
+        ((60, 50), (50, 50), 130.0, "upgrade", None),
+        ((45, 50), (45, 50), 130.0, "upgrade", None),  # already short: not this item's doing
+        ((45, 50), (47, 50), 130.0, "upgrade", None),
+        ((45, 50), (40, 50), 130.0, "sidegrade", "40 of 50"),
+    ],
+)
+def test_a_swap_that_leaves_an_attribute_short_is_no_upgrade(base, after, dps, verdict, warning):
+    calc = _pob_result(100.0, dps, Dex=after[0], ReqDex=after[1])
+    calc["base"].update(Dex=base[0], ReqDex=base[1])
+    res = compare_item_against_build(SAMPLE_BOW_NEW, loaded_build=_mock_loaded_build(), pob_calc=calc)
+    assert res["verdict"] == verdict
+    if warning:
+        assert res["warnings"][0] == f"Not enough Dexterity for your gear and gems after this swap: {warning} (PoB2)."
+        assert res["warnings"][0] in res["summary"]
+    else:
+        assert not any("Not enough" in w for w in res["warnings"])
+
+
 def test_without_pob2_the_weapon_dps_verdict_is_unchanged():
     res = compare_item_against_build(SAMPLE_BOW_NEW, loaded_build=_mock_loaded_build())
     assert "character" not in res["deltas"]
@@ -182,6 +206,30 @@ def test_real_pob2_install_equips_an_item():
         assert result["item"].startswith("Storm Song")
         assert any(s["slot"] == "Weapon 1" for s in result["slots"])
         assert "Life" in result["base"]
+    finally:
+        engine.shutdown()
+
+
+@pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
+def test_real_pob2_install_sees_an_attribute_running_short():
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<PathOfBuilding2>'
+        '<Build level="70" className="Ranger" ascendClassName="None" targetVersion="0_1" mainSocketGroup="1"/>'
+        "<Items/><Skills/><Tree/><Config/></PathOfBuilding2>"
+    )
+    ring = "Rarity: RARE\nDusk Coil\nIron Ring\n--------\n"
+    engine = PobEngine()
+    try:
+        for item, slot in ((ring + "+200 to Dexterity", "Ring 1"), (SAMPLE_BOW_NEW, "Weapon 1")):
+            worn = engine.equip_item(xml, item, slot)
+            assert worn is not None, engine.last_error
+            xml = worn["xml"]
+        result = engine.compare_item(xml, ring + "+10 to maximum Life")
+        assert result is not None, engine.last_error
+        # The ring in use holds the bow's requirement; next to it, a second ring changes nothing
+        short = character_impact_from_pob(result, "leftRing")["attributes_short"]
+        assert list(short) == ["Dex"]
+        assert "attributes_short" not in character_impact_from_pob(result, "rightRing")
     finally:
         engine.shutdown()
 

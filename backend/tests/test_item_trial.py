@@ -104,4 +104,6 @@ def test_an_item_that_breaks_a_requirement_says_so():
     assert row["verdict"] == "better, but it breaks an attribute requirement"
     from app.item_compare import _attribute_warnings
 
-    assert _attribute_warnings(row) == ["Not enough Dex: 80, but your gear and gems need 92"]
+    assert _attribute_warnings(row["attributes_short"]) == [
+        "Not enough Dexterity for your gear and gems after this swap: 80 of 92 (PoB2)."
+    ]

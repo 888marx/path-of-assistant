@@ -576,10 +576,12 @@ def _attributes_short(base: dict[str, Any], after: dict[str, Any]) -> dict[str, 
     return out
 
 
-def _attribute_warnings(character: dict[str, Any] | None) -> list[str]:
+def _attribute_warnings(short: dict[str, dict[str, int]] | None) -> list[str]:
+    """One line per attribute in ``attributes_short``."""
+    names = {"Str": "Strength", "Dex": "Dexterity", "Int": "Intelligence"}
     return [
-        f"Not enough {key}: {short['has']}, but your gear and gems need {short['needed']}"
-        for key, short in ((character or {}).get("attributes_short") or {}).items()
+        f"Not enough {names[key]} for your gear and gems after this swap: {lack['has']} of {lack['needed']} (PoB2)."
+        for key, lack in (short or {}).items()
     ]
 
 
@@ -691,6 +693,8 @@ def _jewel_socket_row(
         **({"already_socketed": True} if entry.get("worn") else {}),
         **{f"{kind}_pct": _gain_pct(base.get(key), stats.get(key)) for kind, key in keys.items()},
     }
+    if warnings := _attribute_warnings(_attributes_short(base, stats)):
+        row["warnings"] = warnings
     if entry.get("path_stats"):
         # What the passives on the way give by themselves: that part is not the jewel's
         for kind, key in keys.items():
@@ -706,7 +710,10 @@ def _jewel_socket_row(
 
 
 def _jewel_verdict(row: dict[str, Any]) -> str:
-    """Damage decides, EHP when the damage hardly changes. A new socket must also beat the best other passive."""
+    """Damage decides, EHP when the damage hardly changes. A new socket must also beat the best other passive.
+
+    Never an upgrade when gear or gems would lack an attribute (``warnings``).
+    """
     kind = "dps" if abs(row["dps_pct"] or 0) >= _CHARACTER_DPS_THRESHOLD_PCT else "ehp"
     pct = row[f"{kind}_pct"] or 0
     if abs(pct) < _CHARACTER_DPS_THRESHOLD_PCT:
@@ -714,7 +721,7 @@ def _jewel_verdict(row: dict[str, Any]) -> str:
     if pct < 0:
         return "downgrade"
     other = ((row.get("elsewhere") or {}).get(kind) or {}).get("pct") or 0
-    return "upgrade" if pct > other else "sidegrade"
+    return "upgrade" if pct > other and not row.get("warnings") else "sidegrade"
 
 
 def _compare_jewel(
@@ -781,10 +788,9 @@ def _compare_jewel(
     )
     if row.get("already_socketed"):
         result["summary"] = f"{name} is already in a {_JEWEL_LABEL} of this build, so its effect is in the current numbers."
-    if short := _attribute_warnings(character):
-        result["warnings"] = short
+    result["warnings"] = _attribute_warnings(character.get("attributes_short"))
     if character["dps_after"] == 0 and (character["dps_before"] or 0) > 0:
-        result["warnings"] = ["Your main skill cannot use this item (PoB2: 0 DPS)."]
+        result["warnings"].insert(0, "Your main skill cannot use this item (PoB2: 0 DPS).")
     if row["replaces"]:
         variant = ((loaded_build or {}).get("variants") or [{}])[0] or {}
         jewels = (variant.get("passives") or {}).get("jewels") or []
@@ -957,6 +963,7 @@ def compare_item_against_build(
     character_missing: dict[str, Any] | None = None
     if character:
         deltas["character"] = character
+        warnings[:0] = _attribute_warnings(character.get("attributes_short"))
     elif pob_calc and pob_calc.get("ok"):
         offered = [str(s.get("slot")) for s in (pob_calc.get("slots") or []) if s.get("slot")]
         wanted = SLOT_LABELS.get(matched_slot or "", matched_slot or "this")
@@ -968,8 +975,6 @@ def compare_item_against_build(
                 + ", so no character DPS is shown."
             ),
         )
-
-    warnings[:0] = _attribute_warnings(character)
 
     # 7. Verdict heuristic (transparent, deterministic)
     verdict = "sidegrade"
@@ -1043,6 +1048,9 @@ def compare_item_against_build(
             verdict = "upgrade"
         elif score <= -1 or (warnings and score <= 0):
             verdict = "downgrade"
+    # PoB2's numbers still count the gear and gems that this swap leaves short of an attribute
+    if verdict == "upgrade" and character and character.get("attributes_short"):
+        verdict = "sidegrade"
 
     if life_delta:
         summary_parts.append(f"{'+' if life_delta > 0 else ''}{life_delta} Life")

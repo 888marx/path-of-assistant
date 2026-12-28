@@ -50,6 +50,24 @@ def _elsewhere(points: int, dps: float) -> list[dict]:
     }]
 
 
+def test_a_jewel_that_leaves_an_attribute_short_is_no_upgrade():
+    short, fine = _socket(1, 0, 1200.0, worn=False), _socket(2, 1, 1100.0)
+    calc = _calc(short, fine)
+    calc["base"].update(Dex=60, ReqDex=50)
+    short["stats"].update(Dex=45, ReqDex=50)
+    fine["stats"].update(Dex=60, ReqDex=50)
+    # The socket without the problem comes first, although it costs a point
+    best = compare_item_against_build(JEWEL, BUILD, pob_calc=calc)
+    assert (best["matched_slot"], best["verdict"], best["warnings"]) == ("jewel:2", "upgrade", [])
+    res = compare_item_against_build(JEWEL, BUILD, slot_override="jewel:1", pob_calc=calc)
+    assert res["verdict"] == "sidegrade"
+    assert res["warnings"] == ["Not enough Dexterity for your gear and gems after this swap: 45 of 50 (PoB2)."]
+    # A main skill that stops working is named first and does not hide the attribute
+    short["stats"]["CombinedDPS"] = 0
+    res = compare_item_against_build(JEWEL, BUILD, slot_override="jewel:1", pob_calc=calc)
+    assert [w.split(" ")[0] for w in res["warnings"]] == ["Your", "Not"]
+
+
 @pytest.mark.parametrize("item", [
     {"item_class": "Jewels"}, {"item_class": "Mücevher"}, {"base_type": "Time-Lost Sapphire"}, {"base_type": "Ruby"},
 ])

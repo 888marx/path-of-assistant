@@ -74,6 +74,34 @@ def test_pob2_zero_dps_warns_that_the_skill_cannot_use_the_item():
     assert res["warnings"][0].startswith("Your main skill cannot use this item")
 
 
+@pytest.mark.parametrize(
+    ("dps", "ehp", "verdict"),
+    [
+        (103.0, 315.0, "sidegrade"),  # +3% DPS for -30% EHP
+        (130.0, 405.0, "upgrade"),  # +30% DPS for -10% EHP
+        (103.0, 450.0, "upgrade"),
+        (97.0, 630.0, "sidegrade"),  # -3% DPS for +40% EHP
+        (70.0, 495.0, "downgrade"),  # -30% DPS for +10% EHP
+        (97.0, 315.0, "downgrade"),
+        (0.0, 1350.0, "downgrade"),  # no EHP makes up for a main skill that stops working
+        (103.0, None, "upgrade"),  # PoB2 gave no EHP: DPS decides as before
+    ],
+)
+def test_pob2_ehp_going_the_other_way_makes_it_a_sidegrade(dps, ehp, verdict):
+    res = compare_item_against_build(
+        SAMPLE_BOW_NEW, loaded_build=_mock_loaded_build(), pob_calc=_pob_result(100.0, dps, TotalEHP=ehp)
+    )
+    assert res["verdict"] == verdict
+
+
+def test_the_summary_names_the_ehp_change():
+    res = compare_item_against_build(
+        SAMPLE_BOW_NEW, loaded_build=_mock_loaded_build(), pob_calc=_pob_result(100.0, 103.0, TotalEHP=315.0)
+    )
+    assert "+3.0% Character DPS (PoB2)" in res["summary"]
+    assert "-30.0% EHP (PoB2)" in res["summary"]
+
+
 def test_small_pob2_dps_change_ignores_weapon_dps_for_the_verdict():
     build = _mock_loaded_build()
     res = compare_item_against_build(SAMPLE_BOW_NEW, loaded_build=build, pob_calc=_pob_result(100.0, 101.0, Life=510))

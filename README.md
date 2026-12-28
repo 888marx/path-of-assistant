@@ -114,11 +114,11 @@ Or follow [`SETUP.md`](SETUP.md) manually (Windows, macOS, Linux) or [`mcp-setup
   <tr>
     <td width="50%" align="center">
       <a href="https://pathofassistant.ariftahab.dev/#workspace">
-        <img src="docs/assets/videos/gems-runes.jpg" alt="Video: test support gems and runes in your own Path of Building 2" width="100%" />
+        <img src="docs/assets/videos/stash.jpg" alt="Video: a stash screenshot, read by its icons" width="100%" />
       </a>
       <br />
-      <strong><a href="https://pathofassistant.ariftahab.dev/#workspace">▶ Test Gems &amp; Runes First</a></strong><br />
-      <sub>Your own PoB2 tries support gems and runes before you spend them. Watch on the website.</sub>
+      <strong><a href="https://pathofassistant.ariftahab.dev/#workspace">▶ It Knows Your Stash</a></strong><br />
+      <sub>Drop in one screenshot and ask what is worth using. Watch on the website.</sub>
     </td>
     <td width="50%" align="center">
       <a href="https://pathofassistant.ariftahab.dev/#workspace">

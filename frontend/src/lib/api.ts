@@ -274,11 +274,20 @@ export interface MobalyticsBuild {
 }
 
 export interface AttachedBuildElement {
-  kind: "item" | "skill" | "passive";
+  kind: "item" | "skill" | "passive" | "document";
   name: string;
   subtitle: string;
   icon_url?: string;
   data: Record<string, unknown>;
+}
+
+export interface ExtractedDocument {
+  name: string;
+  ext: string;
+  char_count: number;
+  truncated: boolean;
+  pages?: number;
+  text: string;
 }
 
 export type StreamEvent =
@@ -1540,6 +1549,22 @@ export async function calculateCraftOdds(payload: {
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     throw new Error(typeof body?.detail === "string" ? body.detail : `Odds calculation failed (${res.status})`);
+  }
+  return body;
+}
+
+export async function extractChatDocument(
+  filename: string,
+  contentBase64: string
+): Promise<ExtractedDocument> {
+  const res = await fetch(`${API_BASE}/api/chat/extract-document`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename, content_base64: contentBase64 }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not read document (${res.status})`);
   }
   return body;
 }

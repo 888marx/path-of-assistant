@@ -41,6 +41,7 @@ from app.cli_login import SignInError, cancel_sign_in, finish_sign_in, start_sig
 from app.cli_models import list_cli_models
 from app.cli_quota import cli_quota
 from app.config import CliProvider, get_settings
+from app.doc_parser import MAX_DOC_BYTES, extract_document_text
 from app.crafting import (
     apply_craft_step,
     calculate_craft_odds,
@@ -1525,6 +1526,31 @@ async def chat_endpoint(req: ChatRequest, request: Request):
 _session_turn_locks: dict[str, asyncio.Lock] = {}
 # Running and waiting turns by the id the client gave them
 _turn_tasks: dict[str, asyncio.Task] = {}
+
+
+class ExtractDocumentRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_base64: str = Field(..., min_length=1, max_length=15_000_000)
+
+
+@app.post("/api/chat/extract-document")
+async def extract_document_endpoint(req: ExtractDocumentRequest):
+    b64 = req.content_base64.strip()
+    if b64.startswith("data:") and ";base64," in b64[:128]:
+        b64 = b64.split(";base64,", 1)[1]
+    try:
+        raw_bytes = base64.b64decode(b64, validate=False)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Invalid base64 document payload.") from exc
+    if len(raw_bytes) > MAX_DOC_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File is too large (max {MAX_DOC_BYTES // (1024 * 1024)} MB).",
+        )
+    try:
+        return await asyncio.to_thread(extract_document_text, req.filename, raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/chat/stop/{turn_id}")

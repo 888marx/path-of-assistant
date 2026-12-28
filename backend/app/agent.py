@@ -3171,6 +3171,32 @@ _ENGLISH_ITEM_TEXT_NOTE = (
 )
 
 
+def _format_attached_documents_block(docs: list[dict[str, Any]], max_total_chars: int = 40_000) -> str:
+    """Format user-attached PDF/Markdown/Text/DOCX files so full text reaches the model."""
+    sections: list[str] = [
+        "### ATTACHED DOCUMENTS FROM THE USER",
+        "Use the contents below to answer the user's question accurately. Quote or reference specific details when helpful.",
+    ]
+    used = 0
+    for doc in docs:
+        data = doc.get("data") if isinstance(doc.get("data"), dict) else {}
+        name = str(data.get("name") or doc.get("name") or "document").strip()
+        text = str(data.get("text") or "").strip()
+        if not text:
+            continue
+        remaining = max_total_chars - used
+        if remaining <= 0:
+            sections.append(f"\n#### {name}\n(Omitted due to combined attachment length limit.)")
+            continue
+        clipped = text[:remaining]
+        truncated_note = " (truncated)" if data.get("truncated") or len(text) > remaining else ""
+        pages = data.get("pages")
+        meta = f"{pages} pages, " if isinstance(pages, int) and pages > 0 else ""
+        sections.append(f"\n#### {name} ({meta}{len(clipped)} chars{truncated_note})\n{clipped}")
+        used += len(clipped)
+    return "\n".join(sections)
+
+
 def _extract_attached_pasted_items(
     attached_elements: list[dict[str, Any]] | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -3703,6 +3729,15 @@ async def _answer_chat_turn(
     other_attached_elements = [el for el in other_attached_elements if el not in overlay_compares]
     if overlay_compares:
         precomputed_blocks.append(_format_overlay_compare_block(overlay_compares))
+
+    # User-attached documents (PDF / Markdown / Text / DOCX)
+    attached_docs = [
+        el for el in other_attached_elements
+        if el.get("kind") == "document" or (isinstance(el.get("data"), dict) and el["data"].get("source") == "document")
+    ]
+    other_attached_elements = [el for el in other_attached_elements if el not in attached_docs]
+    if attached_docs:
+        precomputed_blocks.append(_format_attached_documents_block(attached_docs))
 
     # Inject dragged-and-dropped items/skills/passives (always kept intact)
     if other_attached_elements:

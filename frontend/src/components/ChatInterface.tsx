@@ -18,6 +18,7 @@ import {
   ClipboardPaste,
   Copy,
   ExternalLink,
+  FileText,
   FolderKanban,
   Hammer,
   ImagePlus,
@@ -60,6 +61,7 @@ import {
   askAboutComparison,
   createSession,
   deleteSession,
+  extractChatDocument,
   exportPoB2Code,
   getOverlayEventsUrl,
   getOverlayState,
@@ -412,6 +414,9 @@ export default function ChatInterface() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
+  const [chatFullscreen, setChatFullscreen] = useState(false);
+  const [confirmDeleteChat, setConfirmDeleteChat] = useState(false);
+  const [docUploading, setDocUploading] = useState(false);
   const [attachedElements, setAttachedElements] = useState<AttachedBuildElement[]>([]);
   const [attachedImages, setAttachedImages] = useState<string[]>([]);
   const [imageNotice, setImageNotice] = useState<string | null>(null);
@@ -425,6 +430,7 @@ export default function ChatInterface() {
   const followChatRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
   const pendingScrollRestoreRef = useRef<{
     scrollHeight: number;
     scrollTop: number;
@@ -709,6 +715,7 @@ export default function ChatInterface() {
 
   const handleDeleteSession = async (e: React.MouseEvent, sid: string) => {
     e.stopPropagation();
+    setConfirmDeleteChat(false);
     try {
       await deleteSession(sid);
       const remaining = sessions.filter((s) => s.id !== sid);
@@ -930,6 +937,89 @@ export default function ChatInterface() {
     if (isDragOver) setIsDragOver(false);
   };
 
+  const handleDeleteActiveChat = async (e: React.MouseEvent) => {
+    if (!activeSessionId) return;
+    if (!confirmDeleteChat) {
+      e.stopPropagation();
+      setConfirmDeleteChat(true);
+      return;
+    }
+    await handleDeleteSession(e, activeSessionId);
+  };
+
+  useEffect(() => {
+    setConfirmDeleteChat(false);
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    if (!confirmDeleteChat) return;
+    const timer = window.setTimeout(() => setConfirmDeleteChat(false), 3500);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteChat]);
+
+  useEffect(() => {
+    if (!chatFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !lightboxImage && !itemModalOpen && !memoryModalOpen && !settingsOpen) {
+        setChatFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [chatFullscreen, lightboxImage, itemModalOpen, memoryModalOpen, settingsOpen]);
+
+  const attachDocumentFiles = async (files: File[]) => {
+    const allowedExts = [".pdf", ".md", ".markdown", ".txt", ".docx"];
+    const valid = files.filter((f) => {
+      const lower = f.name.toLowerCase();
+      return allowedExts.some((ext) => lower.endsWith(ext));
+    });
+    if (valid.length === 0) {
+      setImageNotice("Supported documents: .pdf, .md, .markdown, .txt, .docx");
+      return;
+    }
+    const existingDocs = attachedElements.filter((el) => el.kind === "document").length;
+    const remainingSlots = Math.max(0, 4 - existingDocs);
+    if (remainingSlots === 0) {
+      setImageNotice("You can attach up to 4 documents per message.");
+      return;
+    }
+    setDocUploading(true);
+    setImageNotice(null);
+    try {
+      for (const file of valid.slice(0, remainingSlots)) {
+        if (file.size > 10 * 1024 * 1024) {
+          setImageNotice(`${file.name} is too large (max 10 MB).`);
+          continue;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+          reader.readAsDataURL(file);
+        });
+        const doc = await extractChatDocument(file.name, dataUrl);
+        const cardId = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const subtitle = doc.pages
+          ? `${doc.pages}p • ${doc.char_count.toLocaleString()} chars${doc.truncated ? " (truncated)" : ""}`
+          : `${doc.char_count.toLocaleString()} chars${doc.truncated ? " (truncated)" : ""}`;
+        setAttachedElements((prev) => [
+          ...prev,
+          {
+            kind: "document",
+            name: doc.name,
+            subtitle,
+            data: { source: "document", card_id: cardId, ...doc },
+          },
+        ]);
+      }
+    } catch (err) {
+      setImageNotice(err instanceof Error ? err.message : "Could not attach document.");
+    } finally {
+      setDocUploading(false);
+    }
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
@@ -943,11 +1033,17 @@ export default function ChatInterface() {
       }
       return;
     }
-    const droppedImages = Array.from(e.dataTransfer.files || []).filter((f) =>
-      f.type.startsWith("image/")
-    );
+    const allFiles = Array.from(e.dataTransfer.files || []);
+    const droppedImages = allFiles.filter((f) => f.type.startsWith("image/"));
     if (droppedImages.length > 0) {
       attachImageFiles(droppedImages);
+    }
+    const docExts = [".pdf", ".md", ".markdown", ".txt", ".docx"];
+    const droppedDocs = allFiles.filter((f) =>
+      docExts.some((ext) => f.name.toLowerCase().endsWith(ext))
+    );
+    if (droppedDocs.length > 0) {
+      void attachDocumentFiles(droppedDocs);
     }
   };
 
@@ -984,14 +1080,24 @@ export default function ChatInterface() {
     const currentImages = onlyElement ? [] : [...attachedImages];
     const currentAttached = onlyElement ? [onlyElement] : [...attachedElements];
     const pastedAttached = currentAttached.filter((e) => e.data?.source === "pasted_item");
+    const docAttached = currentAttached.filter(
+      (e) => e.kind === "document" || e.data?.source === "document"
+    );
     const buildAttached = currentAttached.filter(
-      (e) => e.data?.source !== "pasted_item" && e.data?.source !== "overlay_compare"
+      (e) =>
+        e.data?.source !== "pasted_item" &&
+        e.data?.source !== "overlay_compare" &&
+        e.kind !== "document" &&
+        e.data?.source !== "document"
     );
     const attachedNames = buildAttached.map((e) => `${e.name} (${shownSubtitle(e.subtitle)})`).join(", ");
+    const docNames = docAttached.map((e) => e.name).join(", ");
 
     let content = rawContent;
     if (!content) {
-      if (pastedAttached.length > 0 && buildAttached.length === 0) {
+      if (docAttached.length > 0 && pastedAttached.length === 0 && buildAttached.length === 0) {
+        content = `Please read and analyze the attached document(s): ${docNames}`;
+      } else if (pastedAttached.length > 0 && buildAttached.length === 0) {
         content =
           pastedAttached.length >= 2
             ? t("chat.q_compare_items")
@@ -1006,6 +1112,8 @@ export default function ChatInterface() {
     const displayContent =
       buildAttached.length > 0 && rawContent && pastedAttached.length === 0
         ? `[${t("chat.selected", { names: attachedNames })}]\n${rawContent}`
+        : docAttached.length > 0 && rawContent && pastedAttached.length === 0
+        ? `[Attached: ${docNames}]\n${rawContent}`
         : content;
 
     let sid = activeSessionId;
@@ -1449,7 +1557,7 @@ export default function ChatInterface() {
   return (
     <div className="vaal-bg flex h-screen overflow-hidden">
       {/* Left Environments & Sessions Sidebar */}
-      {sidebarOpen && (
+      {sidebarOpen && !chatFullscreen && (
         <aside className="flex w-60 shrink-0 flex-col border-r border-[#2a1618] bg-[#080506]/95">
           <div className="flex items-center justify-between border-b border-[#2a1618] px-3 py-3">
             <div className="flex items-center gap-1.5">
@@ -1557,7 +1665,7 @@ export default function ChatInterface() {
                               </div>
                               <button
                                 onClick={(e) => handleDeleteSession(e, s.id)}
-                                className="rounded p-0.5 text-[#786062] opacity-0 hover:bg-[#2a0f12] hover:text-[#f2a7a7] group-hover:opacity-100"
+                                className="rounded p-0.5 text-[#8c7072] opacity-55 transition hover:bg-[#2a0f12] hover:text-[#f2a7a7] hover:opacity-100 group-hover:opacity-100"
                                 title={t("nav.delete_session")}
                               >
                                 <Trash2 className="h-3 w-3" />
@@ -1576,7 +1684,7 @@ export default function ChatInterface() {
       )}
 
       {/* Main Visual Build Workspace (collapsible, chat-first by default) */}
-      {buildStageOpen && (
+      {buildStageOpen && !chatFullscreen && (
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Bar + Build Import: labels give way first, then the import field gets its own row */}
           <header className="[container-type:inline-size] shrink-0 border-b border-[#2a1618] bg-[#090607]/90 px-3 py-2 backdrop-blur-md">
@@ -2112,7 +2220,7 @@ export default function ChatInterface() {
       )}
 
       {/* SOLDAN SÜRÜKLENEBİLİR GENİŞLİK AYAR ÇUBUĞU (Sadece Build Paneli Açıkken) */}
-      {buildStageOpen && (
+      {buildStageOpen && !chatFullscreen && (
         <div
           onMouseDown={() => setIsResizing(true)}
           className={`group relative z-20 w-1.5 shrink-0 cursor-col-resize transition ${
@@ -2124,29 +2232,31 @@ export default function ChatInterface() {
         </div>
       )}
 
-      {/* SOHBET PANELİ (Build kapalıyken TAM GENİŞLİKTE önde, açıkken sağda sürüklenebilir!) */}
+      {/* SOHBET PANELİ (Build kapalıyken veya fullscreen modda TAM GENİŞLİKTE önde, açıkken sağda sürüklenebilir!) */}
       <aside
-        style={buildStageOpen ? { width: `${chatWidth}px` } : undefined}
+        style={buildStageOpen && !chatFullscreen ? { width: `${chatWidth}px` } : undefined}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={`flex flex-col bg-[#090607]/95 transition-colors ${
-          buildStageOpen ? "shrink-0" : "min-w-0 flex-1"
+          buildStageOpen && !chatFullscreen ? "shrink-0" : "min-w-0 flex-1 w-full"
         } ${isDragOver ? "ring-2 ring-inset ring-[#e2b66d] bg-[#140a0c]" : ""}`}
       >
         {/* Chat Header */}
         <div className="border-b border-[#2a1618] px-4 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              {!buildStageOpen && (
+              {(!buildStageOpen || chatFullscreen) && (
                 <>
-                  <button
-                    onClick={() => setSidebarOpen((v) => !v)}
-                    className="rounded border border-[#3a1e20] bg-[#130a0b] p-1.5 text-[#d1c5be] transition hover:border-[#7a2a2e]"
-                    title={t("nav.toggle_sidebar")}
-                  >
-                    <PanelLeft className="h-4 w-4" />
-                  </button>
+                  {!chatFullscreen && (
+                    <button
+                      onClick={() => setSidebarOpen((v) => !v)}
+                      className="rounded border border-[#3a1e20] bg-[#130a0b] p-1.5 text-[#d1c5be] transition hover:border-[#7a2a2e]"
+                      title={t("nav.toggle_sidebar")}
+                    >
+                      <PanelLeft className="h-4 w-4" />
+                    </button>
+                  )}
                   <img
                     src="/logo.png"
                     alt="Path of Assistant"
@@ -2155,16 +2265,16 @@ export default function ChatInterface() {
                 </>
               )}
               <span className="font-display text-sm font-semibold tracking-wide text-[#f3e9dc]">
-                {buildStageOpen ? t("nav.assistant") : "Path of Assistant"}
+                {buildStageOpen && !chatFullscreen ? t("nav.assistant") : "Path of Assistant"}
               </span>
               <span className="truncate rounded border border-[#2c1719] bg-[#140b0c] px-2 py-0.5 text-[11px] text-[#9c8985]">
                 {shownTitle(activeEnvTitle, t)}
               </span>
-              {!buildStageOpen && zoneChip}
+              {!buildStageOpen && !chatFullscreen && zoneChip}
             </div>
 
             {/* Inline Build Import Bar when visual stage is hidden */}
-            {!buildStageOpen && (
+            {!buildStageOpen && !chatFullscreen && (
               <form
                 onSubmit={handleLoadMobalytics}
                 className="flex min-w-[220px] max-w-md flex-1 items-center gap-1.5"
@@ -2189,7 +2299,7 @@ export default function ChatInterface() {
             )}
 
             <div className="flex shrink-0 items-center gap-1.5">
-              {!buildStageOpen && (
+              {!buildStageOpen && !chatFullscreen && (
                 <>
                   <button
                     onClick={handleSyncLocalPoB}
@@ -2253,25 +2363,41 @@ export default function ChatInterface() {
                 </>
               )}
 
-              {buildStageOpen && (
+              {activeSessionId && (
                 <button
-                  onClick={() =>
-                    setChatWidth(isWideChat ? DEFAULT_CHAT_WIDTH : computeMaxChatWidth(sidebarOpen))
-                  }
-                  className="rounded border border-[#3a1e20] bg-[#130a0b] p-1 text-[#d1c5be] transition hover:border-[#9a2c2c] hover:text-[#dfba78]"
-                  title={t(isWideChat ? "nav.chat_collapse" : "nav.chat_expand")}
+                  type="button"
+                  onClick={handleDeleteActiveChat}
+                  className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs transition ${
+                    confirmDeleteChat
+                      ? "border-[#b53535] bg-[#361114] font-medium text-[#ffcccc]"
+                      : "border-[#3a1e20] bg-[#130a0b] text-[#d1c5be] hover:border-[#9a2c2c] hover:text-[#f2a7a7]"
+                  }`}
+                  title={confirmDeleteChat ? "Click again to delete this chat" : t("nav.delete_session")}
                 >
-                  {isWideChat ? (
-                    <Minimize2 className="h-3.5 w-3.5" />
-                  ) : (
-                    <Maximize2 className="h-3.5 w-3.5" />
-                  )}
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {confirmDeleteChat && <span>Delete?</span>}
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setChatFullscreen((v) => !v)}
+                className="inline-flex items-center gap-1 rounded border border-[#3a1e20] bg-[#130a0b] px-2 py-1 text-xs text-[#d1c5be] transition hover:border-[#dfba78] hover:text-[#f6d99a]"
+                title={chatFullscreen ? "Exit full screen (Esc)" : "Full screen assistant"}
+              >
+                {chatFullscreen ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Exit Full Screen</span>
+                  </>
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
+              </button>
             </div>
           </div>
 
-          {!buildStageOpen && mobaError && (
+          {!buildStageOpen && !chatFullscreen && mobaError && (
             <div className="mt-2 rounded border border-[#8f2929]/60 bg-[#240d0f] px-3 py-1.5 text-xs text-[#f2a7a7]">
               {mobaError}
             </div>
@@ -2285,7 +2411,7 @@ export default function ChatInterface() {
           onWheel={handleMessagesWheel}
           className="flex-1 overflow-y-auto px-4 py-4"
         >
-          <div className={`${buildStageOpen ? "" : "mx-auto max-w-3xl"} space-y-5`}>
+          <div className={`${chatFullscreen ? "mx-auto max-w-4xl" : buildStageOpen ? "" : "mx-auto max-w-3xl"} space-y-5`}>
             {visibleCount < messages.length && (
               <div className="pb-2 text-center text-xs text-[#766b63]">
                 {t("chat.loading_older")}
@@ -2650,6 +2776,34 @@ export default function ChatInterface() {
                       );
                     }
 
+                    if (el.kind === "document" || el.data?.source === "document") {
+                      return (
+                        <div
+                          key={cardKey}
+                          title={String(el.data?.text || "").slice(0, 400)}
+                          className="inline-flex max-w-[260px] items-center gap-2 rounded-lg border border-[#5c4527]/80 bg-[#18110a] py-1.5 pl-2 pr-2 text-xs text-[#f3dca4]"
+                        >
+                          <FileText className="h-4 w-4 shrink-0 text-[#dfba78]" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium">{el.name}</div>
+                            <div className="truncate text-[10px] text-[#a89275]">{el.subtitle}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAttachedElements((prev) =>
+                                prev.filter((x) => x.data?.card_id !== el.data?.card_id)
+                              )
+                            }
+                            aria-label={t("common.remove", { name: el.name })}
+                            className="shrink-0 text-[#a88e68] hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div
                         key={cardKey}
@@ -2739,6 +2893,18 @@ export default function ChatInterface() {
                     e.target.value = "";
                   }}
                 />
+                <input
+                  ref={docInputRef}
+                  type="file"
+                  accept=".pdf,.md,.markdown,.txt,.docx,application/pdf,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const selected = Array.from(e.target.files || []);
+                    if (selected.length > 0) void attachDocumentFiles(selected);
+                    e.target.value = "";
+                  }}
+                />
                 <button
                   type="button"
                   onClick={() => setItemModalOpen(true)}
@@ -2755,6 +2921,19 @@ export default function ChatInterface() {
                   title={t("chat.img_attach")}
                 >
                   <ImagePlus className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => docInputRef.current?.click()}
+                  disabled={docUploading || attachedElements.filter((el) => el.kind === "document").length >= 4}
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded border border-[#4a2023] bg-[#1b0e10] text-[#e2b66d] hover:border-[#8f2929] disabled:opacity-40"
+                  title="Attach document (.pdf, .md, .txt, .docx)"
+                >
+                  {docUploading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FileText className="h-4 w-4" />
+                  )}
                 </button>
 
                 <textarea

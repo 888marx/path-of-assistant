@@ -456,8 +456,8 @@ def _name(names: list[str], level: int | None, readable: bool = True) -> str:
         return f"{base} (Level {level})" if level else f"{base} (level not readable)"
     if len(names) == 1:
         return names[0]
-    if not readable:
-        return " or ".join(names[:3])
+    if not readable or not any(name.startswith(("Greater ", "Perfect ")) for name in names):
+        return " or ".join(names[:3])  # two Ancient Runes can have the very same picture
     wanted = {2: "Greater ", 3: "Perfect "}.get(level or 1)
     for name in names:
         if (wanted and name.startswith(wanted)) or (not wanted and not name.startswith(("Greater ", "Perfect "))):

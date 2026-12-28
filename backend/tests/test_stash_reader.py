@@ -191,3 +191,12 @@ def test_a_bright_rim_beside_the_digit_does_not_hide_the_stack_size(icons):
     x, y = round(8 + 2 * CELL), round(8 + 1 * CELL)
     tab.paste((250, 250, 250), (x + 15, y + 9, x + 20, y + 15))
     assert _read(_jpeg(tab))[(2, 3)] == ("Storm Rune", 2)
+
+
+def test_two_items_with_the_same_picture_are_both_named():
+    from app.stash_reader import _name
+
+    runes = ["Ancient Rune of Blades", "Ancient Rune of Dueling"]
+    assert _name(runes, None) == "Ancient Rune of Blades or Ancient Rune of Dueling"
+    orbs = ["Chaos Orb", "Greater Chaos Orb", "Perfect Chaos Orb"]
+    assert [_name(orbs, level) for level in (None, 2, 3)] == orbs

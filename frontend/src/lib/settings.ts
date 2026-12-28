@@ -29,6 +29,8 @@ export interface AppSettings {
   cli: CliSetting;
   trade_price_check: PriceCheckSetting;
   open_in_app_window: boolean;
+  /** The saved Claude API key by its last characters ("" = none); absent until the server restarts after an update */
+  claude_api?: { key_end: string; base_url: string };
   ui_language?: UiLanguage;
 }
 
@@ -287,6 +289,10 @@ export const setCliProvider = (provider: string) => saveSettings({ cli_provider:
 
 export const setCliFallback = (provider: string) =>
   saveSettings({ cli_fallback_provider: provider });
+
+/** `key`: null keeps the saved one, "" removes it. `baseUrl`: "" is Anthropic itself. */
+export const setClaudeApi = (key: string | null, baseUrl: string) =>
+  saveSettings({ claude_api: { key, base_url: baseUrl } });
 
 export const setCliModel = (cli: string, model: string) =>
   saveSettings({ cli_model: { cli, model } });

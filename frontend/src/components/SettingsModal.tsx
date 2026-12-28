@@ -15,6 +15,7 @@ import {
   Settings,
   X,
 } from "lucide-react";
+import ClaudeApiKeyForm from "./ClaudeApiKeyForm";
 import CliModelPicker from "./CliModelPicker";
 import CliUsagePanel from "./CliUsagePanel";
 import OverlaySettingsPanel from "./OverlaySettingsPanel";
@@ -29,6 +30,7 @@ import {
   getAppSettings,
   restartApp,
   runAppUpdate,
+  setClaudeApi,
   setCliFallback,
   setCliModel,
   setCliProvider,
@@ -309,9 +311,21 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                 </select>
               </div>
               {(cli.provider === "claude" || cli.fallback === "claude") && (
-                <p className="text-[11px] leading-relaxed text-[#e9cf94]">
-                  {t("settings.claude_terms")}
-                </p>
+                <>
+                  {!settings.claude_api?.key_end && (
+                    <p className="text-[11px] leading-relaxed text-[#e9cf94]">
+                      {t("settings.claude_terms")}
+                    </p>
+                  )}
+                  {settings.claude_api && (
+                    <ClaudeApiKeyForm
+                      key={`${settings.claude_api.key_end}|${settings.claude_api.base_url}`}
+                      saved={settings.claude_api}
+                      disabled={saving}
+                      onSave={(key, baseUrl) => void save(() => setClaudeApi(key, baseUrl))}
+                    />
+                  )}
+                </>
               )}
             </div>
           )}

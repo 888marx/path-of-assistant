@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from app import stash_reader
 from app import build_mechanics
-from app.app_settings import ui_language
+from app.app_settings import claude_api_env, ui_language
 from app.cli_models import find_substitute, usable_model
 from app.config import get_settings
 from app.item_compare import apply_english_metrics, character_unavailable, infer_candidate_slots
@@ -214,6 +214,12 @@ def _mark_quota_cooldown(provider: str, model: str, message: str | None) -> None
         time.monotonic() + _quota_cooldown_seconds(message),
         _reset_hint_seconds(message) is not None,
     )
+
+
+def forget_quota_cooldowns(provider: str) -> None:
+    """Another account of this CLI has its own quota."""
+    for key in [key for key in _quota_cooldowns if key[0] == provider]:
+        _quota_cooldowns.pop(key, None)
 
 
 def _quota_cooldown_left(provider: str, model: str) -> float:
@@ -2122,7 +2128,7 @@ async def _run_claude_turn(
             limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             **_cli_subprocess_kwargs(),
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **claude_api_env()},
         )
         assert proc.stdin is not None
         assert proc.stdout is not None

@@ -399,11 +399,13 @@ def _read_sign(sign: Any, allowed: str) -> str | None:
 
 
 def _read_count(image: Any, x: float, y: float, pitch: float, bright: int) -> int | None:
-    digits, end = "", None
+    digits, end, line = "", None, (0, 0)
     for left, top, width, height, sign in _corner_signs(image, x, y, pitch, "count", bright):
-        if not (34 <= height <= 53 and width >= 9 and 14 <= top <= 42):
-            # A broken digit right after the last one: better no number than half of it (the bright rim of a rune is lower)
-            if end is not None and -2 <= left - end <= 8 and height >= 35 and top <= 42:
+        # Every digit fills the line of a 0, some reach above or below it. What does not is a bright part of the icon
+        fills = end is None or (top - line[0] <= 4 and line[1] - (top + height) <= 4)
+        if not (34 <= height <= 53 and width >= 9 and 14 <= top <= 42 and fills):
+            # A broken digit, or one grown together with the icon: better no number than half of it
+            if end is not None and -2 <= left - end <= 12 and fills:
                 return None
             continue
         if (end is None and left > 44) or (end is not None and left - end > 12):
@@ -412,6 +414,7 @@ def _read_count(image: Any, x: float, y: float, pitch: float, bright: int) -> in
         if char is None:
             return None
         digits, end = digits + char, left + width
+        line = (top + height - 39, top + height) if char in "68" else (top, top + 39)
     return int(digits) if digits and digits[0] != "0" else None
 
 
@@ -586,5 +589,7 @@ def describe(images: list[bytes]) -> str:
         "### ITEMS IN THE SCREENSHOT(S)\n"
         "Read by comparing every cell with the game's own item icons, with the stack sizes. Trust these names and numbers over what you see in "
         "the picture, copy each number exactly (group only items of the same number), and never call one of them unreadable. `A or B` looks the same in the picture: name "
-        "both. Gear is not in this list.\n" + "\n\n".join(blocks)
+        "both. Gear is not in this list. Asked what here improves an item, go through everything that can change it, not only runes: "
+        "quality currency (Armourer's Scrap for armour, Blacksmith's Whetstone for martial weapons), Artificer's Orb for one more socket, then runes "
+        "for every socket, and give the item's own numbers before and after.\n" + "\n\n".join(blocks)
     )

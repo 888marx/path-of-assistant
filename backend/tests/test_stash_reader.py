@@ -200,3 +200,16 @@ def test_two_items_with_the_same_picture_are_both_named():
     assert _name(runes, None) == "Ancient Rune of Blades or Ancient Rune of Dueling"
     orbs = ["Chaos Orb", "Greater Chaos Orb", "Perfect Chaos Orb"]
     assert [_name(orbs, level) for level in (None, 2, 3)] == orbs
+
+
+@pytest.mark.parametrize("count", [12, 14, 20, 36])
+def test_a_bright_part_of_the_icon_as_high_as_a_digit_never_gives_a_wrong_stack_size(icons, count):
+    x, y = round(8 + 2 * CELL), round(8 + 1 * CELL)
+    read = []
+    for left in range(17, 30):  # from on the last digit to well beside it
+        tab = _stash(icons, {(2, 3): (2, count, "")})
+        tab.paste((250, 250, 250), (x + left, y + 4, x + left + 9, y + 14))
+        image = Image.open(io.BytesIO(_jpeg(tab))).convert("RGB")
+        read.append(stash_reader._first(stash_reader._read_count, image, x, y, CELL))
+    assert set(read) <= {count, None}
+    assert read[-4:] == [count] * 4

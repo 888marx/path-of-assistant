@@ -521,6 +521,7 @@ export interface PoeAccountStatus {
   expires_at: number;
   adopted_from_pob2: boolean;
   login_started: boolean;
+  login_error?: string | null;
 }
 
 /** One character row as api.pathofexile.com lists them. */

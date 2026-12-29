@@ -48,7 +48,7 @@ export default function PoeAccountPanel() {
   }, []);
 
   // While the browser sign-in is pending, watch for it to finish (PoB2 does the same)
-  const waitingForLogin = Boolean(status?.login_started) && !status?.logged_in;
+  const waitingForLogin = (Boolean(loginUrl) || Boolean(status?.login_started)) && !status?.logged_in;
   useEffect(() => {
     if (!waitingForLogin) return;
     const id = window.setInterval(async () => {
@@ -59,11 +59,14 @@ export default function PoeAccountPanel() {
           setLoginUrl(null);
           setError(null);
           await loadCharacters();
+        } else if (!s.login_started && s.login_error) {
+          setError(s.login_error);
+          setLoginUrl(null);
         }
       } catch {
         // the sign-in may still be in progress; keep polling
       }
-    }, 3000);
+    }, 2000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waitingForLogin]);
@@ -73,6 +76,7 @@ export default function PoeAccountPanel() {
     try {
       const { authorize_url } = await startPoeLogin();
       setLoginUrl(authorize_url);
+      setStatus((prev) => (prev ? { ...prev, login_started: true, login_error: null } : prev));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }

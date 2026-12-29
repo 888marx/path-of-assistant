@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 import httpx
 
@@ -253,11 +253,19 @@ def _pkce_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
+class _RedirectServer(ThreadingHTTPServer):
+    """Redirect server that never steals an already-bound port (Windows SO_REUSEADDR)."""
+
+    allow_reuse_address = False
+
+    def __init__(self, server_address: tuple[str, int], handler_class: type[BaseHTTPRequestHandler]) -> None:
+        super().__init__(server_address, handler_class)
+        self.code_queue: "queue.Queue[tuple[str, str]]" = queue.Queue()
+        self.got_code: threading.Event = threading.Event()
+
+
 class _RedirectHandler(BaseHTTPRequestHandler):
     """The local redirect server: PoB2's LaunchServer.lua answers GGG here with the code."""
-
-    queue: "queue.Queue[tuple[str, str]]"  # set by LoginFlow before the server starts
-    got_code: threading.Event = threading.Event()
 
     def do_GET(self) -> None:  # noqa: N802
         from urllib.parse import parse_qs, urlparse
@@ -267,8 +275,8 @@ class _RedirectHandler(BaseHTTPRequestHandler):
         code = (params.get("code") or [""])[0]
         state = (params.get("state") or [""])[0]
         if code and state:
-            self.queue.put((code, state))
-            self.got_code.set()
+            self.server.code_queue.put((code, state))  # type: ignore[attr-defined]
+            self.server.got_code.set()  # type: ignore[attr-defined]
             body = (
                 "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Path of Assistant</title></head>"
                 "<body style='font-family:Arial;background:#121212;color:#fff;display:flex;"
@@ -296,7 +304,7 @@ class LoginFlow:
     port: int
     redirect_uri: str
     authorize_url: str
-    server: ThreadingHTTPServer | None = None
+    server: _RedirectServer | None = None
     thread: threading.Thread | None = None
     started_at: float = 0.0
 
@@ -314,8 +322,9 @@ class PoeAccount:
         self._store = TokenStore()
         self._store.load()
         self._lock = threading.Lock()
-        self._client = httpx.Client(timeout=20.0)
+        self._client = httpx.Client(timeout=20.0, headers={"User-Agent": "PathOfAssistant/1.15.0"})
         self._flow: LoginFlow | None = None
+        self._last_login_error: str | None = None
         self._last_call: dict[str, float] = {}
         self._rate_limited_until: dict[str, float] = {}
         self._characters_cache: tuple[float, list[dict[str, Any]]] | None = None
@@ -332,6 +341,7 @@ class PoeAccount:
             "expires_at": self._store.expires_at,
             "adopted_from_pob2": self._store.source == "pob2-settings",
             "login_started": flow_running,
+            "login_error": self._last_login_error,
         }
 
     def bootstrap(self) -> bool:
@@ -344,6 +354,7 @@ class PoeAccount:
             if self._flow:
                 self._flow.close()
                 self._flow = None
+            self._last_login_error = None
             self._store.clear()
             self._refresh_failures = 0
             self._rate_limited_until.clear()
@@ -361,21 +372,25 @@ class PoeAccount:
         with self._lock:
             if self._flow and self._flow.thread and self._flow.thread.is_alive():
                 return self._flow.authorize_url  # one flow at a time; hand back its URL
+            if self._flow:
+                self._flow.close()
+                self._flow = None
+            self._last_login_error = None
             verifier = secrets.token_urlsafe(32)  # 43 chars, all unreserved — a valid PKCE verifier
             state = secrets.token_hex(8)  # the 16-hex state PoB2 uses
             challenge = _pkce_challenge(verifier)
 
-            server: ThreadingHTTPServer | None = None
+            server: _RedirectServer | None = None
             port = 0
             for candidate in _REDIRECT_PORTS:
                 try:
-                    server = ThreadingHTTPServer(("127.0.0.1", candidate), _RedirectHandler)
+                    server = _RedirectServer(("127.0.0.1", candidate), _RedirectHandler)
                     port = candidate
                     break
                 except OSError:
                     server = None
             if server is None:
-                server = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+                server = _RedirectServer(("127.0.0.1", 0), _RedirectHandler)
                 port = server.server_address[1]
 
             redirect_uri = f"http://localhost:{port}"
@@ -397,54 +412,81 @@ class PoeAccount:
                 server=server,
                 started_at=time.time(),
             )
-            _RedirectHandler.queue = queue.Queue()
-            _RedirectHandler.got_code = threading.Event()
             flow.thread = threading.Thread(
                 target=self._wait_and_exchange, args=(flow,), daemon=True, name="poe-login"
             )
             self._flow = flow
             threading.Thread(target=server.serve_forever, daemon=True).start()
+            flow.thread.start()
             return authorize_url
 
     def _wait_and_exchange(self, flow: LoginFlow) -> None:
         """Wait for the redirect, trade the code for tokens (the authorization_code grant), save them."""
-        ok = _RedirectHandler.got_code.wait(timeout=_LOGIN_TIMEOUT_S)
-        if not ok:
-            flow.close()
-            return
-        code, state = _RedirectHandler.queue.get()
-        if state != flow.state:
-            flow.close()
-            return
-        form = {
-            "client_id": CLIENT_ID,
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": flow.redirect_uri,
-            "scope": " ".join(SCOPES),
-            "code_verifier": flow.verifier,
-        }
         try:
-            resp = self._client.post(TOKEN_URL, data=urlencode(form))
-            resp.raise_for_status()
-            data = resp.json()
-        except (httpx.HTTPError, ValueError):
+            server = flow.server
+            if server is None:
+                return
+            ok = server.got_code.wait(timeout=_LOGIN_TIMEOUT_S)
+            if not ok:
+                logger.warning("PoE OAuth sign-in timed out waiting for browser redirect")
+                with self._lock:
+                    self._last_login_error = "Sign-in timed out. Try signing in again."
+                return
+            code, state = server.code_queue.get()
+            if state != flow.state:
+                logger.warning("PoE OAuth sign-in failed: state mismatch")
+                with self._lock:
+                    self._last_login_error = "Sign-in verification failed (state mismatch)."
+                return
+            form = {
+                "client_id": CLIENT_ID,
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": flow.redirect_uri,
+                "scope": " ".join(SCOPES),
+                "code_verifier": flow.verifier,
+            }
+            try:
+                resp = self._client.post(TOKEN_URL, data=form)
+                resp.raise_for_status()
+                data = resp.json()
+            except httpx.HTTPStatusError as exc:
+                logger.warning(
+                    "PoE OAuth token exchange rejected with HTTP %s: %s",
+                    exc.response.status_code,
+                    exc.response.text[:200],
+                )
+                with self._lock:
+                    self._last_login_error = (
+                        f"Path of Exile rejected the sign-in (HTTP {exc.response.status_code})."
+                    )
+                return
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.warning("PoE OAuth token exchange failed: %s", exc)
+                with self._lock:
+                    self._last_login_error = f"Sign-in failed while contacting Path of Exile: {exc}"
+                return
+            access = str(data.get("access_token") or "")
+            refresh = str(data.get("refresh_token") or "")
+            if not access or not refresh:
+                logger.warning("PoE OAuth token response missing access or refresh token")
+                with self._lock:
+                    self._last_login_error = "Path of Exile did not return valid sign-in tokens."
+                return
+            with self._lock:
+                self._store.access_token = access
+                self._store.refresh_token = refresh
+                self._store.expires_at = int(time.time() + int(data.get("expires_in") or 0))
+                self._store.realm = "PoE2"
+                self._store.source = "oauth-login"
+                self._store.save()
+                self._refresh_failures = 0
+                self._last_login_error = None
+        finally:
             flow.close()
-            return
-        access = str(data.get("access_token") or "")
-        refresh = str(data.get("refresh_token") or "")
-        if not access or not refresh:
-            flow.close()
-            return
-        with self._lock:
-            self._store.access_token = access
-            self._store.refresh_token = refresh
-            self._store.expires_at = int(time.time() + int(data.get("expires_in") or 0))
-            self._store.realm = "PoE2"
-            self._store.source = "oauth-login"
-            self._store.save()
-            self._refresh_failures = 0
-        flow.close()
+            with self._lock:
+                if self._flow is flow:
+                    self._flow = None
 
     # -- tokens ------------------------------------------------------------------
 
@@ -458,7 +500,7 @@ class PoeAccount:
             return False
         form = {"client_id": CLIENT_ID, "grant_type": "refresh_token", "refresh_token": self._store.refresh_token}
         try:
-            resp = self._client.post(TOKEN_URL, data=urlencode(form))
+            resp = self._client.post(TOKEN_URL, data=form)
             resp.raise_for_status()
             data = resp.json()
         except (httpx.HTTPError, ValueError):

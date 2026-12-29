@@ -7,7 +7,8 @@ used up, and the token store round-trip. No network: the HTTP client is faked.
 
 import json
 import time
-from urllib.parse import parse_qs
+import urllib.request
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -37,8 +38,8 @@ class FakeClient:
         self.posts = []
 
     def post(self, url, data):
-        # The module posts urlencoded forms, exactly like PoB2 does.
-        params = {k: v[0] for k, v in parse_qs(data).items()}
+        # Accept dict form bodies (standard httpx) as well as urlencoded strings.
+        params = dict(data) if isinstance(data, dict) else {k: v[0] for k, v in parse_qs(data).items()}
         self.posts.append(params)
         token = params.get("refresh_token") or params.get("code") or ""
         if token in self.dead:
@@ -188,3 +189,53 @@ def test_bootstrap_only_when_no_tokens(monkeypatch, tmp_path):
     # a second bootstrap keeps what is already there (no churn)
     assert mod.bootstrap_from_pob2(account._store) is False
     assert account._store.refresh_token == "pob2-fresh"
+
+
+def test_oauth_login_flow_exchanges_code_and_logs_in(monkeypatch, tmp_path):
+    account = _account(monkeypatch, tmp_path)
+    try:
+        url = account.start_login()
+        assert account.status()["login_started"] is True
+        qs = parse_qs(urlparse(url).query)
+        redirect_uri = qs["redirect_uri"][0]
+        state = qs["state"][0]
+
+        with urllib.request.urlopen(f"{redirect_uri}/?code=oauth-code-123&state={state}", timeout=3) as resp:
+            assert resp.status == 200
+
+        deadline = time.time() + 3.0
+        while time.time() < deadline and not account.status()["logged_in"]:
+            time.sleep(0.05)
+
+        status = account.status()
+        assert status["logged_in"] is True
+        assert status["login_error"] is None
+        assert account._store.access_token == "access-for-oauth-code-123"
+        assert account._store.refresh_token == "fresh-for-oauth-code-123"
+        assert account._store.source == "oauth-login"
+        assert account._client.posts[-1]["grant_type"] == "authorization_code"
+    finally:
+        account.close()
+
+
+def test_oauth_login_records_error_on_token_failure(monkeypatch, tmp_path):
+    account = _account(monkeypatch, tmp_path)
+    account._client = FakeClient(dead={"bad-code"})
+    try:
+        url = account.start_login()
+        qs = parse_qs(urlparse(url).query)
+        redirect_uri = qs["redirect_uri"][0]
+        state = qs["state"][0]
+
+        with urllib.request.urlopen(f"{redirect_uri}/?code=bad-code&state={state}", timeout=3) as resp:
+            assert resp.status == 200
+
+        deadline = time.time() + 3.0
+        while time.time() < deadline and account.status()["login_started"]:
+            time.sleep(0.05)
+
+        status = account.status()
+        assert status["logged_in"] is False
+        assert status["login_error"]
+    finally:
+        account.close()

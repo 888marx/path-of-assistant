@@ -17,7 +17,7 @@ const DEFAULT_LEAGUE_NAME: &str = "Conquerors of Wraeclast";
 const DEFAULT_LEAGUE_SLUG: &str = "conquerorsofwraeclast";
 const CACHE_TTL_S: u64 = 900;
 const SEARCH_RESULTS_CACHE_MAX: usize = 128;
-const USER_AGENT: &str = "PathOfAssistant/1.15.1";
+const USER_AGENT: &str = "PathOfAssistant/1.15.2";
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CategorySpec {

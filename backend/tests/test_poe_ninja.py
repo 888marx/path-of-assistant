@@ -329,3 +329,33 @@ def test_economy_search_endpoint():
     assert resp.json()["total_matches"] == 1
     mock_search.assert_awaited_once_with(query="overseer", league=None, limit=20, force=False)
 
+
+def test_search_poe_ninja_all_warm_fast_path_skips_http_client(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(poe_ninja, "_index_cache", (9999999999.0, SAMPLE_INDEX_STATE["economyLeagues"]))
+    monkeypatch.setattr(poe_ninja, "_search_index_cache", {})
+    monkeypatch.setattr(poe_ninja, "_search_index_lower_cache", {})
+    monkeypatch.setattr(poe_ninja, "_search_results_cache", {})
+    monkeypatch.setattr(poe_ninja, "_overview_cache", {})
+
+    poe_ninja._store_search_index(
+        "conquerorsofwraeclast",
+        {"Currency": [{"name": "Divine Orb"}, {"name": "Chaos Orb"}]},
+        9999999999.0,
+    )
+    overview = poe_ninja.normalize_overview(
+        SAMPLE_CURRENCY_OVERVIEW,
+        league_name="Conquerors of Wraeclast",
+        league_slug="conquerorsofwraeclast",
+        overview_type="Currency",
+    )
+    poe_ninja._overview_cache[("conquerorsofwraeclast", "currency")] = (9999999999.0, overview)
+
+    with patch("app.poe_ninja.httpx.AsyncClient", side_effect=AssertionError("must not open HTTP client")):
+        first = asyncio.run(poe_ninja.search_poe_ninja_all("divine"))
+        second = asyncio.run(poe_ninja.search_poe_ninja_all("divine"))
+
+    assert first["ok"] is True
+    assert first["total_matches"] == 1
+    assert first["items"][0]["name"] == "Divine Orb"
+    assert second == first
+

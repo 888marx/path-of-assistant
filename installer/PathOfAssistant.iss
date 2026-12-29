@@ -52,9 +52,9 @@ Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Path of Assistant\Path of Assistant"; Filename: "wscript.exe"; Parameters: """{app}\launch_app.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\poe2-oracle.ico"; Comment: "Path of Assistant - Path of Exile 2 Build & Mechanics Companion"
+Name: "{autoprograms}\Path of Assistant\Path of Assistant"; Filename: "{app}\PathOfAssistant-Rust.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\poe2-oracle.ico"; Comment: "Path of Assistant - Path of Exile 2 Build & Mechanics Companion"
 Name: "{autoprograms}\Path of Assistant\Uninstall Path of Assistant"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Path of Assistant"; Filename: "wscript.exe"; Parameters: """{app}\launch_app.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\poe2-oracle.ico"; Comment: "Path of Assistant - Path of Exile 2 Build & Mechanics Companion"; Tasks: desktopicon
+Name: "{autodesktop}\Path of Assistant"; Filename: "{app}\PathOfAssistant-Rust.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\poe2-oracle.ico"; Comment: "Path of Assistant - Path of Exile 2 Build & Mechanics Companion"; Tasks: desktopicon
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\setup.ps1"" -SkipShortcuts"; Description: "Finish setup (Python, AI choice and sign-in, and launch)"; Flags: skipifsilent nowait

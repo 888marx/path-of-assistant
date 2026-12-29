@@ -161,6 +161,7 @@ local json = l_require("dkjson")
 local STAT_KEYS = {
 	"FullDPS", "CombinedDPS", "TotalDPS", "AverageDamage",
 	"Life", "EnergyShield", "Ward", "Mana", "Spirit", "Armour", "Evasion",
+	"EvadeChance", "DeflectionRating", "DeflectChance",
 	"FireResist", "ColdResist", "LightningResist", "ChaosResist",
 	"FireResistTotal", "ColdResistTotal", "LightningResistTotal", "ChaosResistTotal",
 	"TotalEHP", "ManaRegen", "LifeRegen", "MovementSpeedMod",

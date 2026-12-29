@@ -7,6 +7,7 @@ import {
   PassivePlan,
   PassivePlanNode,
   TreeLayoutData,
+  TreeLayoutEdge,
   TreeLayoutNode,
 } from "@/lib/api";
 import {
@@ -19,6 +20,47 @@ import {
 } from "@/lib/passiveTreeLookup";
 import { useI18n } from "@/lib/i18n";
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "";
+
+// Module-level image cache so switching classes or re-opening the tab is instant.
+const imageCache = new Map<string, HTMLImageElement>();
+
+function getLoadedImage(url: string, onLoad: () => void): HTMLImageElement | null {
+  if (!url) return null;
+  let img = imageCache.get(url);
+  if (!img) {
+    img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => onLoad();
+    img.src = url;
+    imageCache.set(url, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+/** Trace a single tree connection: real curved orbit arc (7-tuple) or straight line. */
+function traceEdge(
+  ctx: CanvasRenderingContext2D,
+  edge: TreeLayoutEdge,
+  a: TreeLayoutNode,
+  b: TreeLayoutNode,
+  toScreenX: (wx: number) => number,
+  toScreenY: (wy: number) => number,
+  scale: number
+) {
+  if (edge.length === 7) {
+    const [, , cx, cy, r, a1, a2] = edge;
+    const scx = toScreenX(cx);
+    const scy = toScreenY(cy);
+    const sr = r * scale;
+    ctx.moveTo(scx + Math.cos(a1) * sr, scy + Math.sin(a1) * sr);
+    ctx.arc(scx, scy, sr, a1, a2, false);
+    return;
+  }
+  ctx.moveTo(toScreenX(a.x), toScreenY(a.y));
+  ctx.lineTo(toScreenX(b.x), toScreenY(b.y));
+}
+
 const HIGHLIGHT_COLORS: Record<PassiveNodeAction, { ring: string; fill: string; glow: string; haloRgb: string }> = {
   remove: { ring: "#f87171", fill: "#fecaca", glow: "rgba(248, 113, 113, 0.85)", haloRgb: "248, 113, 113" },
   add: { ring: "#34d399", fill: "#a7f3d0", glow: "rgba(52, 211, 153, 0.85)", haloRgb: "52, 211, 153" },
@@ -30,7 +72,11 @@ const NODE_TYPES: Record<string, string> = {
   keystone: "Keystone",
   notable: "Notable",
   jewel: "Jewel Socket",
+  start: "Class Start",
   small: "Small Passive",
+  asc_start: "Ascendancy Start",
+  asc_notable: "Ascendancy Notable",
+  asc_small: "Ascendancy Passive",
 };
 
 interface PassiveTreeCanvasProps {
@@ -65,23 +111,36 @@ export default function PassiveTreeCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  const [viewClass, setViewClass] = useState(characterClass);
+  const [viewAscendancy, setViewAscendancy] = useState(ascendancy);
+  const userClearedAscRef = useRef(false);
+
+  useEffect(() => {
+    userClearedAscRef.current = false;
+    setViewClass(characterClass);
+    setViewAscendancy(ascendancy);
+  }, [characterClass, ascendancy]);
+
+  const isPropView = viewClass === characterClass && viewAscendancy === ascendancy;
+
   const initialLayout =
-    layoutData ?? getCachedPassiveTreeLayout(characterClass, ascendancy, lang);
+    (isPropView ? layoutData : null) ?? getCachedPassiveTreeLayout(viewClass, viewAscendancy, lang);
   const [layout, setLayout] = useState<TreeLayoutData | null>(initialLayout);
   const [loading, setLoading] = useState(!initialLayout);
+  const [artTick, setArtTick] = useState(0);
   const [hovered, setHovered] = useState<{
     node: TreeLayoutNode;
     screenX: number;
     screenY: number;
   } | null>(null);
 
-  // Sync if parent passes layoutData after initial mount
+  // Sync if parent passes layoutData after initial mount for the active character
   useEffect(() => {
-    if (layoutData && layoutData !== layout) {
+    if (isPropView && layoutData && layoutData !== layout) {
       setLayout(layoutData);
       setLoading(false);
     }
-  }, [layoutData, layout]);
+  }, [isPropView, layoutData, layout]);
 
   // Camera transform: world -> screen: sx = (wx - cam.x) * cam.scale + W/2
   const camRef = useRef({ x: 0, y: 0, scale: 0.032 });
@@ -99,28 +158,211 @@ export default function PassiveTreeCanvas({
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-  const { nodeMap, adj } = useMemo(() => {
-    const map = new Map<string, TreeLayoutNode>();
-    const adjacency = new Map<string, string[]>();
-    if (layout) {
-      for (const n of layout.nodes) map.set(n.id, n);
-      for (const [a, b] of layout.edges) {
-        let la = adjacency.get(a);
-        if (!la) {
-          la = [];
-          adjacency.set(a, la);
-        }
-        la.push(b);
-        let lb = adjacency.get(b);
-        if (!lb) {
-          lb = [];
-          adjacency.set(b, lb);
-        }
-        lb.push(a);
+  const detectedFromBuild = useMemo(() => {
+    if (!layout || selectedSet.size === 0) return { asc: "", cls: "" };
+    const counts = new Map<string, number>();
+    const startHits = new Map<string, number>();
+    for (const n of layout.nodes) {
+      if (!n.asc || !selectedSet.has(n.id)) continue;
+      if (n.t === "asc_start") {
+        startHits.set(n.asc, (startHits.get(n.asc) ?? 0) + 1);
+      } else {
+        counts.set(n.asc, (counts.get(n.asc) ?? 0) + 1);
       }
     }
-    return { nodeMap: map, adj: adjacency };
-  }, [layout]);
+    let bestAsc = "";
+    let bestCount = 0;
+    const source = counts.size > 0 ? counts : startHits;
+    for (const [name, count] of source.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestAsc = name;
+      }
+    }
+    const bestCls = bestAsc
+      ? layout.classes?.find((c) =>
+          c.ascendancies.some((a) => a.toLowerCase() === bestAsc.toLowerCase())
+        )?.name ?? ""
+      : "";
+    return { asc: bestAsc, cls: bestCls };
+  }, [layout, selectedSet]);
+
+  const effectiveAsc =
+    viewAscendancy || (!userClearedAscRef.current ? detectedFromBuild.asc : "");
+  const effectiveClass = viewClass || detectedFromBuild.cls;
+
+  useEffect(() => {
+    if (!viewAscendancy && !userClearedAscRef.current && detectedFromBuild.asc) {
+      setViewAscendancy(detectedFromBuild.asc);
+    }
+    if (!viewClass && detectedFromBuild.cls) {
+      setViewClass(detectedFromBuild.cls);
+    }
+  }, [viewAscendancy, viewClass, detectedFromBuild]);
+
+  const {
+    displayNodes,
+    displayEdges,
+    nodeMap,
+    adj,
+    edgeLookup,
+    activeAscArt,
+    activeAscStart,
+    activeClassStart,
+    allocatedMainCount,
+    allocatedAscCount,
+  } = useMemo(() => {
+    const nodesOut: TreeLayoutNode[] = [];
+    const edgesOut: TreeLayoutEdge[] = [];
+    const map = new Map<string, TreeLayoutNode>();
+    const adjacency = new Map<string, string[]>();
+    const edgesMap = new Map<string, TreeLayoutEdge>();
+    let classStart: TreeLayoutNode | null = null;
+    let ascStart: TreeLayoutNode | null = null;
+    let mainCount = 0;
+    let ascCount = 0;
+
+    const activeClsLower = (effectiveClass || "").trim().toLowerCase();
+    const activeAscLower = (effectiveAsc || "").trim().toLowerCase();
+    const centerX = layout?.art?.center?.x ?? 0;
+    const centerY = layout?.art?.center?.y ?? 0;
+    const matchedAscArt =
+      activeAscLower && layout?.art?.ascendancies
+        ? layout.art.ascendancies.find((a) => a.name.toLowerCase() === activeAscLower) ?? null
+        : null;
+
+    let dx = 0;
+    let dy = 0;
+    if (layout && activeAscLower) {
+      if (matchedAscArt) {
+        dx = centerX - matchedAscArt.x;
+        dy = centerY - matchedAscArt.y;
+      } else {
+        let sx = 0;
+        let sy = 0;
+        let count = 0;
+        for (const n of layout.nodes) {
+          if (n.asc && n.asc.toLowerCase() === activeAscLower) {
+            sx += n.x;
+            sy += n.y;
+            count++;
+          }
+        }
+        if (count > 0) {
+          dx = centerX - sx / count;
+          dy = centerY - sy / count;
+        }
+      }
+    }
+
+    const addAdj = (a: string, b: string) => {
+      let la = adjacency.get(a);
+      if (!la) {
+        la = [];
+        adjacency.set(a, la);
+      }
+      la.push(b);
+      let lb = adjacency.get(b);
+      if (!lb) {
+        lb = [];
+        adjacency.set(b, lb);
+      }
+      lb.push(a);
+    };
+
+    if (layout) {
+      for (const n of layout.nodes) {
+        if (n.asc) {
+          if (selectedSet.has(n.id) && n.t !== "asc_start") ascCount++;
+          if (activeAscLower && n.asc.toLowerCase() === activeAscLower) {
+            const shifted: TreeLayoutNode = { ...n, x: n.x + dx, y: n.y + dy };
+            nodesOut.push(shifted);
+            map.set(shifted.id, shifted);
+            if (shifted.t === "asc_start") ascStart = shifted;
+          }
+        } else {
+          nodesOut.push(n);
+          map.set(n.id, n);
+          if (selectedSet.has(n.id) && n.t !== "start") mainCount++;
+          if (
+            n.t === "start" &&
+            activeClsLower &&
+            n.cls?.some((c) => c.toLowerCase() === activeClsLower)
+          ) {
+            classStart = n;
+          }
+        }
+      }
+
+      for (const edge of layout.edges) {
+        const aId = edge[0];
+        const bId = edge[1];
+        const a = map.get(aId);
+        const b = map.get(bId);
+        if (!a || !b) continue;
+        let finalEdge: TreeLayoutEdge = edge;
+        if (
+          activeAscLower &&
+          a.asc?.toLowerCase() === activeAscLower &&
+          b.asc?.toLowerCase() === activeAscLower &&
+          edge.length === 7
+        ) {
+          finalEdge = [
+            edge[0],
+            edge[1],
+            edge[2] + dx,
+            edge[3] + dy,
+            edge[4],
+            edge[5],
+            edge[6],
+          ];
+        }
+        edgesOut.push(finalEdge);
+        edgesMap.set(aId < bId ? `${aId}:${bId}` : `${bId}:${aId}`, finalEdge);
+        addAdj(aId, bId);
+      }
+
+      if (
+        classStart &&
+        ascStart &&
+        Math.hypot(classStart.x - ascStart.x, classStart.y - ascStart.y) < 350
+      ) {
+        const key =
+          classStart.id < ascStart.id
+            ? `${classStart.id}:${ascStart.id}`
+            : `${ascStart.id}:${classStart.id}`;
+        if (!edgesMap.has(key)) {
+          const bridge: TreeLayoutEdge = [classStart.id, ascStart.id];
+          edgesOut.push(bridge);
+          edgesMap.set(key, bridge);
+          addAdj(classStart.id, ascStart.id);
+        }
+      }
+    }
+
+    return {
+      displayNodes: nodesOut,
+      displayEdges: edgesOut,
+      nodeMap: map,
+      adj: adjacency,
+      edgeLookup: edgesMap,
+      activeAscArt: matchedAscArt,
+      activeAscStart: ascStart,
+      activeClassStart: classStart,
+      allocatedMainCount: mainCount,
+      allocatedAscCount: ascCount,
+    };
+  }, [layout, selectedSet, effectiveClass, effectiveAsc]);
+
+  const effectiveSelectedSet = useMemo(() => {
+    if (allocatedAscCount > 0 && activeAscStart) {
+      const next = new Set(selectedSet);
+      next.add(activeAscStart.id);
+      if (activeClassStart) next.add(activeClassStart.id);
+      return next;
+    }
+    return selectedSet;
+  }, [selectedSet, allocatedAscCount, activeAscStart, activeClassStart]);
 
   const setOfNode = useMemo(() => {
     const map = new Map<string, number>();
@@ -158,11 +400,17 @@ export default function PassiveTreeCanvas({
   }, [previewPath]);
 
   useEffect(() => {
-    if (layout) return;
+    const cached = getCachedPassiveTreeLayout(effectiveClass, effectiveAsc, lang);
+    if (cached) {
+      setLayout(cached);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
+    setLoading(true);
     (async () => {
       try {
-        const data = await loadPassiveTreeLayout(characterClass, ascendancy, lang);
+        const data = await loadPassiveTreeLayout(effectiveClass, effectiveAsc, lang);
         if (cancelled) return;
         setLayout(data);
       } catch {
@@ -174,7 +422,7 @@ export default function PassiveTreeCanvas({
     return () => {
       cancelled = true;
     };
-  }, [characterClass, ascendancy, lang, layout]);
+  }, [effectiveClass, effectiveAsc, lang]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -195,45 +443,151 @@ export default function PassiveTreeCanvas({
     }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#0a0a0c";
+    ctx.fillStyle = "#080709";
+    ctx.fillRect(0, 0, width, height);
+    const vig = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      Math.min(width, height) * 0.25,
+      width / 2,
+      height / 2,
+      Math.max(width, height) * 0.72
+    );
+    vig.addColorStop(0, "rgba(24, 19, 17, 0.28)");
+    vig.addColorStop(1, "rgba(4, 3, 5, 0.65)");
+    ctx.fillStyle = vig;
     ctx.fillRect(0, 0, width, height);
 
     const { x: cx, y: cy, scale } = camRef.current;
     const toScreenX = (wx: number) => (wx - cx) * scale + width / 2;
     const toScreenY = (wy: number) => (wy - cy) * scale + height / 2;
 
-    // 1. Draw unselected edges
-    ctx.lineWidth = Math.max(0.5, scale * 14);
-    ctx.strokeStyle = "rgba(92, 80, 68, 0.28)";
+    const activeClsLower = (effectiveClass || "").trim().toLowerCase();
+
+    // Trigger repaint once when newly fetched official PoE 2 art images finish loading
+    let bumpQueued = false;
+    const onArtLoaded = () => {
+      if (bumpQueued) return;
+      bumpQueued = true;
+      requestAnimationFrame(() => setArtTick((v) => v + 1));
+    };
+
+    const art = layout.art?.available ? layout.art : null;
+    const activeAtlas = art ? getLoadedImage(`${API_BASE}/api/passive-tree/art/atlas/active`, onArtLoaded) : null;
+    const disabledAtlas = art ? getLoadedImage(`${API_BASE}/api/passive-tree/art/atlas/disabled`, onArtLoaded) : null;
+    const effectsAtlas =
+      art && art.effects && art.effects.length > 0
+        ? getLoadedImage(`${API_BASE}/api/passive-tree/art/effects`, onArtLoaded)
+        : null;
+    const loadFrame = (name: string) =>
+      art ? getLoadedImage(`${API_BASE}/api/passive-tree/art/frame/${encodeURIComponent(name)}`, onArtLoaded) : null;
+    const loadBg = (name: string) =>
+      art && name ? getLoadedImage(`${API_BASE}/api/passive-tree/art/bg/${encodeURIComponent(name)}`, onArtLoaded) : null;
+
+    // 0b. Real painted Center Class / Ascendancy Artwork + rotated BGTreeActive + BGTree hub frame
+    if (art?.center) {
+      const c = art.center;
+      const csx = toScreenX(c.x);
+      const csy = toScreenY(c.y);
+      const portraitName = activeAscArt?.image || c.portrait;
+      const portraitImg = portraitName ? loadBg(portraitName) : null;
+      const bgTreeImg = loadBg(c.bg);
+      const bgActiveImg = loadBg(c.active);
+
+      ctx.save();
+      if (portraitImg) {
+        const pw = c.w * scale;
+        const ph = c.h * scale;
+        ctx.beginPath();
+        ctx.arc(csx, csy, Math.min(pw, ph) * 0.96, 0, Math.PI * 2);
+        ctx.save();
+        ctx.clip();
+        ctx.drawImage(portraitImg, csx - pw, csy - ph, pw * 2, ph * 2);
+        ctx.restore();
+      }
+      if (bgActiveImg && c.start_angle !== 0) {
+        const aw = c.active_w * scale;
+        const ah = c.active_h * scale;
+        ctx.save();
+        ctx.translate(csx, csy);
+        ctx.rotate(c.start_angle);
+        ctx.drawImage(bgActiveImg, -aw, -ah, aw * 2, ah * 2);
+        ctx.restore();
+      }
+      if (bgTreeImg) {
+        const bw = c.bg_w * scale;
+        const bh = c.bg_h * scale;
+        ctx.drawImage(bgTreeImg, csx - bw, csy - bh, bw * 2, bh * 2);
+      }
+      ctx.restore();
+    }
+
+    // 0c. Official PoE 2 cluster constellation watermarks (436 frustration-culled mastery-active-effect sprites)
+    if (effectsAtlas && art?.effects && art.effects.length > 0) {
+      const effTile = art.effects_tile_size ?? 128;
+      const effCols = art.effects_cols ?? 1;
+      const effSize = 760 * scale;
+      const effHalf = effSize * 0.5;
+      if (effSize >= 8) {
+        ctx.save();
+        ctx.globalAlpha = 0.22;
+        for (const [ex, ey, eidx] of art.effects) {
+          const sx = toScreenX(ex);
+          const sy = toScreenY(ey);
+          if (sx + effHalf < 0 || sx - effHalf > width || sy + effHalf < 0 || sy - effHalf > height) {
+            continue;
+          }
+          const tx = (eidx % effCols) * effTile;
+          const ty = Math.floor(eidx / effCols) * effTile;
+          ctx.drawImage(
+            effectsAtlas,
+            tx,
+            ty,
+            effTile,
+            effTile,
+            sx - effHalf,
+            sy - effHalf,
+            effSize,
+            effSize
+          );
+        }
+        ctx.restore();
+      }
+    }
+
+    // 1. Draw unselected edges (official warm bronze connectors + curved orbit arcs)
+    ctx.lineWidth = Math.max(1.0, scale * 22);
+    ctx.strokeStyle = "rgba(116, 102, 82, 0.52)";
     ctx.beginPath();
-    const activeEdges: [TreeLayoutNode, TreeLayoutNode][] = [];
-    for (const [aId, bId] of layout.edges) {
+    const activeEdges: [TreeLayoutEdge, TreeLayoutNode, TreeLayoutNode][] = [];
+    for (const edge of displayEdges) {
+      const aId = edge[0];
+      const bId = edge[1];
       const a = nodeMap.get(aId);
       const b = nodeMap.get(bId);
       if (!a || !b) continue;
-      if (selectedSet.has(aId) && selectedSet.has(bId)) {
-        activeEdges.push([a, b]);
+      if (effectiveSelectedSet.has(aId) && effectiveSelectedSet.has(bId)) {
+        activeEdges.push([edge, a, b]);
         continue;
       }
-      ctx.moveTo(toScreenX(a.x), toScreenY(a.y));
-      ctx.lineTo(toScreenX(b.x), toScreenY(b.y));
+      traceEdge(ctx, edge, a, b, toScreenX, toScreenY, scale);
     }
     ctx.stroke();
 
-    // 2. Draw highlighted build path edges (glowing, gold or the weapon set's colour)
+    // 2. Draw highlighted build path edges (PoE 2 gold or weapon set's colour)
     WEAPON_SET_COLORS.forEach((color, set) => {
-      const edges = activeEdges.filter(([a, b]) => Math.max(setOfNode.get(a.id) ?? 0, setOfNode.get(b.id) ?? 0) === set);
+      const edges = activeEdges.filter(([, a, b]) => Math.max(setOfNode.get(a.id) ?? 0, setOfNode.get(b.id) ?? 0) === set);
       if (edges.length === 0) return;
       ctx.save();
       const inactive = set > 0 && set !== activeWeaponSet;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = inactive ? 0 : 8;
-      ctx.lineWidth = inactive ? Math.max(1.2, scale * 16) : Math.max(1.8, scale * 32);
-      ctx.strokeStyle = color;
+      const strokeCol = set === 0 ? "#e8c166" : color;
+      ctx.shadowColor = strokeCol;
+      ctx.shadowBlur = inactive ? 0 : 7;
+      ctx.lineWidth = inactive ? Math.max(1.6, scale * 24) : Math.max(2.2, scale * 40);
+      ctx.strokeStyle = strokeCol;
       ctx.beginPath();
-      for (const [a, b] of edges) {
-        ctx.moveTo(toScreenX(a.x), toScreenY(a.y));
-        ctx.lineTo(toScreenX(b.x), toScreenY(b.y));
+      for (const [edge, a, b] of edges) {
+        traceEdge(ctx, edge, a, b, toScreenX, toScreenY, scale);
       }
       ctx.stroke();
       ctx.restore();
@@ -247,18 +601,18 @@ export default function PassiveTreeCanvas({
       for (const action of ["remove", "add"] as const) {
         ctx.strokeStyle = HIGHLIGHT_COLORS[action].ring;
         ctx.beginPath();
-        for (const [aId, bId] of layout.edges) {
+        for (const edge of displayEdges) {
+          const aId = edge[0];
+          const bId = edge[1];
           const pa = planNodes.get(aId)?.action;
           const pb = planNodes.get(bId)?.action;
           if (pa !== action && pb !== action) continue;
-          // The other end is part of the same change or stays allocated
           const joins = (id: string, own?: string) => own === action || (!own && selectedSet.has(id));
           if (!joins(aId, pa) || !joins(bId, pb)) continue;
           const a = nodeMap.get(aId);
           const b = nodeMap.get(bId);
           if (!a || !b) continue;
-          ctx.moveTo(toScreenX(a.x), toScreenY(a.y));
-          ctx.lineTo(toScreenX(b.x), toScreenY(b.y));
+          traceEdge(ctx, edge, a, b, toScreenX, toScreenY, scale);
         }
         ctx.stroke();
       }
@@ -277,50 +631,210 @@ export default function PassiveTreeCanvas({
       ctx.lineDashOffset = -pulsePhaseRef.current * 24;
       ctx.beginPath();
       for (let i = 0; i < previewPath.path.length - 1; i++) {
-        const a = nodeMap.get(previewPath.path[i]);
-        const b = nodeMap.get(previewPath.path[i + 1]);
+        const aId = previewPath.path[i];
+        const bId = previewPath.path[i + 1];
+        const a = nodeMap.get(aId);
+        const b = nodeMap.get(bId);
         if (!a || !b) continue;
-        ctx.moveTo(toScreenX(a.x), toScreenY(a.y));
-        ctx.lineTo(toScreenX(b.x), toScreenY(b.y));
+        const edge = edgeLookup.get(aId < bId ? `${aId}:${bId}` : `${bId}:${aId}`) ?? [aId, bId];
+        traceEdge(ctx, edge, a, b, toScreenX, toScreenY, scale);
       }
       ctx.stroke();
       ctx.restore();
     }
 
-    // 3. Draw center PoE emblem ring
-    const centerSx = toScreenX(0);
-    const centerSy = toScreenY(0);
-    const ringR = Math.max(18, 950 * scale);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(centerSx, centerSy, ringR, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(20, 11, 12, 0.9)";
-    ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = "rgba(200, 155, 84, 0.55)";
-    ctx.stroke();
-    ctx.restore();
+    // 3. Fallback center emblem ring only when real BGTree image isn't loaded
+    if (!art?.center || !loadBg(art.center.bg)) {
+      const centerSx = toScreenX(0);
+      const centerSy = toScreenY(0);
+      const ringR = Math.max(18, 950 * scale);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(centerSx, centerSy, ringR, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(20, 11, 12, 0.9)";
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "rgba(200, 155, 84, 0.55)";
+      ctx.stroke();
+      ctx.restore();
+    }
 
-    // 4. Draw nodes
-    for (const n of layout.nodes) {
+    // 4. Draw nodes using REAL PoE 2 passive icons + official ornate frames (with crisp fallback)
+    const tileSize = art?.tile_size ?? 64;
+    const atlasCols = art?.atlas_cols ?? 1;
+    const useArtNodes = Boolean(art && (activeAtlas || disabledAtlas));
+    const frameImgs = useArtNodes
+      ? {
+          normalOff: loadFrame("PSSkillFrame"),
+          normalOn: loadFrame("PSSkillFrameActive"),
+          notableOff: loadFrame("NotableFrameUnallocated"),
+          notableOn: loadFrame("NotableFrameAllocated"),
+          keystoneOff: loadFrame("KeystoneFrameUnallocated"),
+          keystoneOn: loadFrame("KeystoneFrameAllocated"),
+          jewelOff: loadFrame("JewelFrameUnallocated"),
+          jewelOn: loadFrame("JewelFrameAllocated"),
+          ascStart: loadFrame("AscendancyMiddle"),
+        }
+      : null;
+
+    for (const n of displayNodes) {
       const sx = toScreenX(n.x);
       const sy = toScreenY(n.y);
-      if (sx < -20 || sx > width + 20 || sy < -20 || sy > height + 20) continue;
+      if (sx < -48 || sx > width + 48 || sy < -48 || sy > height + 48) continue;
 
-      const isSel = selectedSet.has(n.id);
+      if (art?.center && n.t === "start") continue;
+
+      const isSel = effectiveSelectedSet.has(n.id);
       const isOnPreviewPath = Boolean(previewPathSet?.has(n.id) && !isSel);
+      const isActiveStart =
+        n.t === "start" &&
+        Boolean(activeClsLower && n.cls?.some((c) => c.toLowerCase() === activeClsLower));
+      const set = setOfNode.get(n.id) ?? 0;
+
+      // Official PoE 2 icon + frame rendering (exact 2× full diameters matching PoB2 half-widths)
+      if (
+        useArtNodes &&
+        frameImgs &&
+        n.t !== "start" &&
+        (scale >= 0.014 || n.t === "keystone" || n.t === "notable" || n.t === "asc_notable" || n.t === "asc_start")
+      ) {
+        const iconLit = isSel || isOnPreviewPath || hovered?.node.id === n.id;
+        const atlas = iconLit ? activeAtlas ?? disabledAtlas : disabledAtlas ?? activeAtlas;
+
+        let iconWorld = 74;
+        let frameWorld = 108;
+        let frameImg: HTMLImageElement | null = iconLit ? frameImgs.normalOn : frameImgs.normalOff;
+        if (n.t === "keystone") {
+          iconWorld = 164;
+          frameWorld = 240;
+          frameImg = iconLit ? frameImgs.keystoneOn : frameImgs.keystoneOff;
+        } else if (n.t === "asc_notable") {
+          iconWorld = 108;
+          frameWorld = 200;
+          frameImg = iconLit ? frameImgs.notableOn : frameImgs.notableOff;
+        } else if (n.t === "notable") {
+          iconWorld = 108;
+          frameWorld = 160;
+          frameImg = iconLit ? frameImgs.notableOn : frameImgs.notableOff;
+        } else if (n.t === "asc_small") {
+          iconWorld = 74;
+          frameWorld = 160;
+          frameImg = iconLit ? frameImgs.normalOn : frameImgs.normalOff;
+        } else if (n.t === "jewel") {
+          iconWorld = 104;
+          frameWorld = 152;
+          frameImg = iconLit ? frameImgs.jewelOn : frameImgs.jewelOff;
+        } else if (n.t === "asc_start") {
+          iconWorld = 0;
+          frameWorld = 100;
+          frameImg = frameImgs.ascStart;
+        }
+
+        const iconPx = Math.max(iconWorld * scale, 0);
+        const framePx = Math.max(frameWorld * scale, n.t === "keystone" ? 8 : 5);
+
+        if (set > 0) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, framePx * 0.56, 0, Math.PI * 2);
+          ctx.lineWidth = Math.max(1.5, scale * 22);
+          ctx.strokeStyle = WEAPON_SET_COLORS[set];
+          if (set !== activeWeaponSet) ctx.globalAlpha = 0.6;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (atlas && n.ic != null && iconPx >= 3) {
+          const tx = (n.ic % atlasCols) * tileSize;
+          const ty = Math.floor(n.ic / atlasCols) * tileSize;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, iconPx * 0.5, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.drawImage(
+            atlas,
+            tx,
+            ty,
+            tileSize,
+            tileSize,
+            sx - iconPx * 0.5,
+            sy - iconPx * 0.5,
+            iconPx,
+            iconPx
+          );
+          ctx.restore();
+        }
+
+        if (frameImg) {
+          ctx.drawImage(frameImg, sx - framePx * 0.5, sy - framePx * 0.5, framePx, framePx);
+          if (isOnPreviewPath) {
+            const pathColors = HIGHLIGHT_COLORS[highlightedNode?.action ?? "add"];
+            ctx.beginPath();
+            ctx.arc(sx, sy, framePx * 0.54, 0, Math.PI * 2);
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = pathColors.ring;
+            ctx.stroke();
+          }
+          continue;
+        }
+      }
+
+      // Geometric fallback (while images load, zoomed way out, or when PoB2 art is unavailable)
       let radius = 1.9;
       if (n.t === "keystone") radius = 5.4;
+      else if (n.t === "asc_notable") radius = 4.6;
+      else if (n.t === "asc_start") radius = 5.2;
       else if (n.t === "notable") radius = 3.6;
       else if (n.t === "jewel") radius = 3.8;
-      else if (n.t === "start") radius = 5.0;
+      else if (n.t === "start") radius = isActiveStart ? 6.2 : 5.0;
+      else if (n.t === "asc_small") radius = 2.6;
 
-      const r = Math.max(radius * Math.min(2.2, Math.max(0.85, scale * 28)), 1.5);
+      const r = Math.max(radius * Math.min(2.2, Math.max(0.85, scale * 28)), 1.6);
+
+      if (n.t === "jewel" || n.t === "asc_start") {
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - r * 1.15);
+        ctx.lineTo(sx + r * 1.15, sy);
+        ctx.lineTo(sx, sy + r * 1.15);
+        ctx.lineTo(sx - r * 1.15, sy);
+        ctx.closePath();
+        if (isSel) {
+          ctx.fillStyle = n.t === "asc_start" ? "#e8c36e" : "#2dd4bf";
+          ctx.fill();
+          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = "#ffffff";
+          ctx.stroke();
+        } else if (n.t === "asc_start") {
+          ctx.fillStyle = "#3a2c18";
+          ctx.fill();
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = "#c89b54";
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = "#134e4a";
+          ctx.fill();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = "#5eead4";
+          ctx.stroke();
+        }
+        continue;
+      }
+
+      if (isActiveStart) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sx, sy, r + 4.5, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(167, 139, 250, 0.72)";
+        ctx.lineWidth = 1.6;
+        ctx.shadowColor = "#a78bfa";
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+        ctx.restore();
+      }
 
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
 
-      const set = setOfNode.get(n.id) ?? 0;
       if (set > 0 && set !== activeWeaponSet) {
         ctx.fillStyle = "#0a0a0c";
         ctx.fill();
@@ -328,9 +842,14 @@ export default function PassiveTreeCanvas({
         ctx.strokeStyle = WEAPON_SET_COLORS[set];
         ctx.stroke();
       } else if (isSel) {
-        ctx.fillStyle = set > 0 ? WEAPON_SET_COLORS[set] : n.t === "keystone" ? "#ffdf85" : WEAPON_SET_COLORS[0];
+        ctx.fillStyle =
+          set > 0
+            ? WEAPON_SET_COLORS[set]
+            : n.t === "keystone" || n.t === "asc_notable"
+            ? "#ffdf85"
+            : WEAPON_SET_COLORS[0];
         ctx.fill();
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.25;
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
       } else if (isOnPreviewPath) {
@@ -343,14 +862,42 @@ export default function PassiveTreeCanvas({
       } else if (n.t === "keystone") {
         ctx.fillStyle = "#4d3519";
         ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = "#a67e3e";
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = "#c89b54";
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(sx, sy, r + 1.8, 0, Math.PI * 2);
+        ctx.lineWidth = 0.7;
+        ctx.strokeStyle = "rgba(200, 155, 84, 0.45)";
+        ctx.stroke();
+      } else if (n.t === "asc_notable") {
+        ctx.fillStyle = "#2b1f45";
+        ctx.fill();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = "#a78bfa";
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(sx, sy, r + 1.8, 0, Math.PI * 2);
+        ctx.lineWidth = 0.7;
+        ctx.strokeStyle = "rgba(167, 139, 250, 0.45)";
         ctx.stroke();
       } else if (n.t === "notable") {
         ctx.fillStyle = "#2b241d";
         ctx.fill();
         ctx.lineWidth = 0.8;
         ctx.strokeStyle = "#786349";
+        ctx.stroke();
+      } else if (n.t === "asc_small") {
+        ctx.fillStyle = "#241b36";
+        ctx.fill();
+        ctx.lineWidth = 0.7;
+        ctx.strokeStyle = "#6c5696";
+        ctx.stroke();
+      } else if (n.t === "start") {
+        ctx.fillStyle = isActiveStart ? "#a78bfa" : "#2e2440";
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = isActiveStart ? "#f2de9b" : "#6c5696";
         ctx.stroke();
       } else {
         ctx.fillStyle = "rgba(120, 112, 106, 0.45)";
@@ -473,7 +1020,27 @@ export default function PassiveTreeCanvas({
       }
       ctx.restore();
     }
-  }, [layout, nodeMap, selectedSet, setOfNode, activeWeaponSet, planNodes, highlightedNode, previewPath, previewPathSet]);
+  }, [
+    layout,
+    displayNodes,
+    displayEdges,
+    nodeMap,
+    edgeLookup,
+    selectedSet,
+    effectiveSelectedSet,
+    setOfNode,
+    activeWeaponSet,
+    planNodes,
+    highlightedNode,
+    previewPath,
+    previewPathSet,
+    activeAscArt,
+    activeClassStart,
+    effectiveClass,
+    effectiveAsc,
+    hovered,
+    artTick,
+  ]);
 
   const stopCameraAnimation = useCallback(() => {
     if (camAnimRef.current != null) {
@@ -531,21 +1098,60 @@ export default function PassiveTreeCanvas({
       let count = 0;
       for (const id of selectedIds) {
         const n = nodeMap.get(id);
-        if (n) {
+        // Ignore outer-rim ascendancy nodes so the camera stays centered on the main-tree build.
+        if (n && !n.asc) {
           sx += n.x;
           sy += n.y;
           count++;
         }
       }
       if (count > 0) {
-        camRef.current = { x: sx / count, y: sy / count, scale: 0.048 };
+        camRef.current = { x: sx / count, y: sy / count, scale: 0.044 };
         draw();
         return;
       }
     }
-    camRef.current = { x: 0, y: 0, scale: 0.028 };
+    if (activeClassStart) {
+      camRef.current = { x: activeClassStart.x, y: activeClassStart.y, scale: 0.036 };
+      draw();
+      return;
+    }
+    camRef.current = { x: 0, y: 0, scale: 0.026 };
     draw();
-  }, [layout, nodeMap, selectedIds, draw, stopCameraAnimation]);
+  }, [layout, nodeMap, selectedIds, activeClassStart, draw, stopCameraAnimation]);
+
+  const focusAscendancy = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const centerX = layout?.art?.center?.x ?? 0;
+    const centerY = layout?.art?.center?.y ?? 0;
+    const diameter = 3200;
+    const fit = Math.min(canvas.clientWidth / diameter, canvas.clientHeight / diameter);
+    savedCamRef.current = null;
+    animateCameraTo(centerX, centerY, Math.min(0.22, Math.max(0.04, fit)));
+  }, [layout, animateCameraTo]);
+
+  const fitFullTree = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || displayNodes.length === 0) return;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of displayNodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+    const pad = 1600;
+    const fit = Math.min(
+      canvas.clientWidth / (maxX - minX + pad * 2),
+      canvas.clientHeight / (maxY - minY + pad * 2)
+    );
+    savedCamRef.current = null;
+    animateCameraTo((minX + maxX) / 2, (minY + maxY) / 2, Math.max(0.014, Math.min(0.06, fit)));
+  }, [displayNodes, animateCameraTo]);
 
   /** Show all of the respec result; false when there is none. */
   const showPlan = useCallback(() => {
@@ -710,7 +1316,9 @@ export default function PassiveTreeCanvas({
 
     let best: TreeLayoutNode | null = null;
     let bestDistSq = (18 / scale) ** 2;
-    for (const n of layout.nodes) {
+    const hideStart = Boolean(layout.art?.available);
+    for (const n of displayNodes) {
+      if (hideStart && n.t === "start") continue;
       const dx = n.x - wx;
       const dy = n.y - wy;
       const d2 = dx * dx + dy * dy;
@@ -794,13 +1402,14 @@ export default function PassiveTreeCanvas({
         onSelectElement({
           kind: "passive",
           name: hit.n,
-          subtitle:
-            hit.t === "keystone"
-              ? "Keystone"
-              : hit.t === "notable"
-              ? "Notable"
-              : "Passive Node",
-          data: { id: hit.id, name: hit.n, type: hit.t, stats: hit.s },
+          subtitle: hit.asc
+            ? `${hit.asc} · ${NODE_TYPES[hit.t] ?? "Ascendancy"}`
+            : hit.t === "keystone"
+            ? "Keystone"
+            : hit.t === "notable"
+            ? "Notable"
+            : "Passive Node",
+          data: { id: hit.id, name: hit.n, type: hit.t, asc: hit.asc, stats: hit.s },
         });
       } else if (highlightedNode?.pinned) {
         onClearHighlight?.();
@@ -860,8 +1469,8 @@ export default function PassiveTreeCanvas({
   return (
     <div
       ref={containerRef}
-      // Fills available viewport height in both Split and Build views
-      className="relative h-[calc(100vh-148px)] min-h-[420px] w-full overflow-hidden rounded-xl border border-[#22222a] bg-[#0a0a0c]"
+      // Dynamically expands to fill 100% of remaining height in both Split and Full Workspace views
+      className="relative flex-1 min-h-[420px] w-full overflow-hidden rounded-xl border border-[#22222a] bg-[#0a0a0c]"
     >
       {loading && (
         <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-black/70 text-xs text-[#a78bfa]">
@@ -870,38 +1479,133 @@ export default function PassiveTreeCanvas({
         </div>
       )}
 
-      {/* Floating Zoom & Center Controls */}
-      <div className="absolute left-3.5 top-3.5 z-10 flex flex-col gap-1.5">
-        <button
-          onClick={() => zoomBy(1.28)}
-          className="flex h-8 w-8 items-center justify-center rounded-md border border-[#282834] bg-[#160d10]/90 text-[#eae8e3] transition hover:border-[#a78bfa]"
-          title={t("tree.zoom_in")}
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-        <button
-          onClick={() => zoomBy(0.78)}
-          className="flex h-8 w-8 items-center justify-center rounded-md border border-[#282834] bg-[#160d10]/90 text-[#eae8e3] transition hover:border-[#a78bfa]"
-          title={t("tree.zoom_out")}
-        >
-          <Minus className="h-4 w-4" />
-        </button>
-        <button
-          onClick={() => {
-            onClearHighlight?.();
-            if (!showPlan()) centerOnBuild();
-          }}
-          className="flex h-8 w-8 items-center justify-center rounded-md border border-[#282834] bg-[#160d10]/90 text-[#a78bfa] transition hover:border-[#a78bfa]"
-          title={t("tree.center")}
-        >
-          <Crosshair className="h-4 w-4" />
-        </button>
+      {/* Top-Left Class / Ascendancy Switcher & Camera Controls */}
+      <div className="absolute left-3.5 top-3.5 z-10 flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#2f2546] bg-[#111116]/90 p-1.5 backdrop-blur-sm">
+          {layout?.classes && layout.classes.length > 0 && (
+            <>
+              <select
+                value={effectiveClass}
+                aria-label="Passive tree class"
+                onChange={(e) => {
+                  const nextCls = e.target.value;
+                  const meta = layout.classes?.find((c) => c.name === nextCls);
+                  userClearedAscRef.current = false;
+                  setViewClass(nextCls);
+                  setViewAscendancy(meta?.ascendancies[0] ?? "");
+                }}
+                className="rounded border border-[#2a2a35] bg-[#0c0c10] px-2 py-1 text-[11px] font-medium text-[#eae8e3] focus:border-[#a78bfa] focus:outline-none"
+              >
+                <option value="">All Classes</option>
+                {layout.classes.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              {(() => {
+                const clsMeta = layout.classes?.find(
+                  (c) => c.name.toLowerCase() === effectiveClass.toLowerCase()
+                );
+                const ascList = clsMeta?.ascendancies ?? [];
+                if (ascList.length === 0) return null;
+                return (
+                  <select
+                    value={effectiveAsc}
+                    aria-label="Passive tree ascendancy"
+                    onChange={(e) => {
+                      const nextAsc = e.target.value;
+                      userClearedAscRef.current = nextAsc === "";
+                      setViewAscendancy(nextAsc);
+                      if (nextAsc) {
+                        window.setTimeout(() => focusAscendancy(), 120);
+                      }
+                    }}
+                    className="rounded border border-[#4c3575] bg-[#181324] px-2 py-1 text-[11px] font-medium text-[#e9d5ff] focus:border-[#a78bfa] focus:outline-none"
+                  >
+                    <option value="">No Ascendancy</option>
+                    {ascList.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                );
+              })()}
+            </>
+          )}
+          <div className="flex items-center gap-1 border-l border-[#22222a] pl-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onClearHighlight?.();
+                if (!showPlan()) centerOnBuild();
+              }}
+              className="rounded border border-[#2a2a35] bg-[#141418] px-2 py-1 text-[11px] font-medium text-[#d0cfd6] transition hover:border-[#a78bfa] hover:text-[#c4b5fd]"
+              title="Center on build"
+            >
+              Build
+            </button>
+            {(Boolean(effectiveAsc) || (layout?.art?.ascendancies?.length ?? 0) > 0) && (
+              <button
+                type="button"
+                onClick={() => focusAscendancy()}
+                className={`rounded border px-2 py-1 text-[11px] font-semibold transition ${
+                  allocatedAscCount > 0
+                    ? "border-[#e8c36e]/60 bg-[#231d10] text-[#f2de9b] hover:border-[#f2de9b]"
+                    : "border-[#4c3575] bg-[#1a1526] text-[#c4b5fd] hover:border-[#a78bfa]"
+                }`}
+                title="Zoom straight to Ascendancy tree"
+              >
+                Ascendancy{allocatedAscCount > 0 ? ` (${allocatedAscCount})` : ""}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => fitFullTree()}
+              className="rounded border border-[#2a2a35] bg-[#141418] px-2 py-1 text-[11px] font-medium text-[#92919c] transition hover:border-[#a78bfa] hover:text-[#eae8e3]"
+              title="Fit full tree & ascendancy wheels"
+            >
+              Full
+            </button>
+          </div>
+        </div>
+
+        <div className="flex w-fit flex-col gap-1.5">
+          <button
+            onClick={() => zoomBy(1.28)}
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#282834] bg-[#111116]/90 text-[#eae8e3] transition hover:border-[#a78bfa]"
+            title={t("tree.zoom_in")}
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => zoomBy(0.78)}
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#282834] bg-[#111116]/90 text-[#eae8e3] transition hover:border-[#a78bfa]"
+            title={t("tree.zoom_out")}
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => {
+              onClearHighlight?.();
+              if (!showPlan()) centerOnBuild();
+            }}
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#282834] bg-[#111116]/90 text-[#a78bfa] transition hover:border-[#a78bfa]"
+            title={t("tree.center")}
+          >
+            <Crosshair className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Top-right Legend */}
-      <div className="pointer-events-none absolute right-3.5 top-3.5 z-10 rounded-md border border-[#2c1618] bg-[#111116]/85 px-2.5 py-1.5 text-[11px] text-[#b8a5a1]">
+      <div className="pointer-events-none absolute right-3.5 top-3.5 z-10 rounded-md border border-[#2f2546] bg-[#111116]/88 px-2.5 py-1.5 text-[11px] text-[#b8b5c6]">
         {selectedIds.length > 0 ? (
-          <span>{t("tree.legend_build", { count: selectedIds.length })}</span>
+          <span>
+            {allocatedMainCount} passives
+            {allocatedAscCount > 0 ? ` · ${allocatedAscCount} ascendancy` : ""}
+          </span>
         ) : (
           <span>{t("tree.legend_empty")}</span>
         )}
@@ -1002,6 +1706,9 @@ export default function PassiveTreeCanvas({
               <div className="font-display text-xs font-semibold text-[#c4b5fd]">
                 {hovered.node.ln || hovered.node.n}
               </div>
+              {hovered.node.asc && (
+                <div className="text-[10px] font-medium text-[#f2de9b]">{hovered.node.asc}</div>
+              )}
               {hovered.node.ln && (
                 <div className="text-[10px] text-[#92919c]">({hovered.node.n})</div>
               )}

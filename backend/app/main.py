@@ -71,7 +71,7 @@ from app.item_translate import (
     translate_item_to_english,
 )
 from app.item_upgrades import find_upgrades
-from app.live_trade_ranker import rank_live_listings
+from app.live_trade_ranker import evaluate_virtual_loadout, rank_live_listings
 from app.item_value import assess_item, price_spec
 from app.passive_respec import MAX_POINTS, passive_respec, remember_for_chat
 from app.mobalytics_parser import (
@@ -623,36 +623,91 @@ async def gem_details_endpoint(req: GemDetailsRequest):
 async def passive_tree_layout_endpoint(
     class_name: str = "", ascendancy: str = "", lang: str = "en"
 ):
-    """Return compact x/y coordinates, types, and edges for the interactive PoE 2 Passive Skill Tree canvas."""
+    """Return compact x/y coordinates, types, ascendancy subtrees, class metadata, official art metadata, and curved edges for the PoE 2 Passive Skill Tree canvas."""
     from app.item_text_table import load_passive_table
+    from app.pob_tree_assets import get_tree_visuals
 
     tree = get_passive_tree().for_character(class_name, ascendancy)
     ptable = load_passive_table(lang) if lang and lang.lower() != "en" else None
+
+    cls_key = (class_name or "").strip().lower()
+    asc_key = (ascendancy or "").strip().lower()
+    if cls_key in tree.ascendancy_to_class and not asc_key:
+        asc_key = cls_key
+        cls_key = tree.ascendancy_to_class[asc_key]
+    elif cls_key in tree.ascendancy_to_class:
+        cls_key = tree.ascendancy_to_class[cls_key]
+    elif not cls_key and asc_key in tree.ascendancy_to_class:
+        cls_key = tree.ascendancy_to_class[asc_key]
+
+    active_class_name = ""
+    active_asc_name = ""
+    allowed_ascendancies: set[str] = set()
+    classes_meta: list[dict[str, Any]] = []
+    for c in tree.classes:
+        cname = str(c.get("name") or "").strip()
+        if not cname:
+            continue
+        asc_list = [str(a).strip() for a in (c.get("ascendancies") or []) if a]
+        classes_meta.append(
+            {
+                "name": cname,
+                "start_id": tree.class_start_ids.get(cname.lower()),
+                "ascendancies": asc_list,
+            }
+        )
+        if cname.lower() == cls_key:
+            active_class_name = cname
+            allowed_ascendancies.update(a.lower() for a in asc_list)
+            for a in asc_list:
+                if a.lower() == asc_key:
+                    active_asc_name = a
+    if asc_key and not active_asc_name:
+        for c in classes_meta:
+            for a in c["ascendancies"]:
+                if a.lower() == asc_key:
+                    active_asc_name = a
+                    allowed_ascendancies.add(asc_key)
+
+    visuals = await asyncio.to_thread(
+        get_tree_visuals, active_class_name, active_asc_name, None
+    )
+    icon_idx_map: dict[str, int] = visuals["node_icons"]
+    edge_arcs_map: dict[tuple[str, str], list[float]] = visuals["edge_arcs"]
+
     nodes_out = []
     edges_out = []
     seen_edges: set[tuple[str, str]] = set()
     valid_ids: set[str] = set()
 
     for nid, n in tree.nodes.items():
-        if n.get("isOnlyImage") or n.get("ascendancyName"):
+        if n.get("isOnlyImage"):
             continue
+        node_asc = str(n.get("ascendancyName") or "").strip()
         x, y = n.get("x"), n.get("y")
         if x is None or y is None:
             continue
         valid_ids.add(nid)
-        ntype = (
-            "keystone"
-            if n.get("isKeystone")
-            else (
-                "notable"
-                if n.get("isNotable")
+        if node_asc:
+            ntype = (
+                "asc_start"
+                if n.get("isAscendancyStart")
+                else ("asc_notable" if (n.get("isNotable") or n.get("isKeystone")) else "asc_small")
+            )
+        else:
+            ntype = (
+                "keystone"
+                if n.get("isKeystone")
                 else (
-                    "jewel"
-                    if n.get("isJewelSocket")
-                    else ("start" if n.get("classesStart") else "small")
+                    "notable"
+                    if n.get("isNotable")
+                    else (
+                        "jewel"
+                        if n.get("isJewelSocket")
+                        else ("start" if n.get("classesStart") else "small")
+                    )
                 )
             )
-        )
         en_name = n.get("name") or ""
         raw_stats = (n.get("stats") or [])[:4]
         localized_stats = [ptable.localize_stat(st) for st in raw_stats] if ptable else raw_stats
@@ -665,24 +720,99 @@ async def passive_tree_layout_endpoint(
             "n": en_name,
             "s": localized_stats,
         }
+        if node_asc:
+            node_entry["asc"] = node_asc
+        if n.get("classesStart"):
+            node_entry["cls"] = [str(cn) for cn in n["classesStart"] if cn]
+        if nid in icon_idx_map:
+            node_entry["ic"] = icon_idx_map[nid]
         if loc_name and loc_name != en_name:
             node_entry["ln"] = loc_name
         nodes_out.append(node_entry)
 
     for nid in valid_ids:
+        a_asc = str(tree.nodes[nid].get("ascendancyName") or "").strip()
         for nb in tree.nodes[nid].get("neighbors") or []:
             if nb not in valid_ids:
+                continue
+            b_asc = str(tree.nodes[nb].get("ascendancyName") or "").strip()
+            # Keep internal main-tree edges and internal same-ascendancy wheel edges only.
+            if (a_asc or b_asc) and a_asc != b_asc:
                 continue
             edge = (nid, nb) if nid < nb else (nb, nid)
             if edge not in seen_edges:
                 seen_edges.add(edge)
-                edges_out.append([edge[0], edge[1]])
+                arc = edge_arcs_map.get(edge)
+                if arc:
+                    edges_out.append([edge[0], edge[1], *arc])
+                else:
+                    edges_out.append([edge[0], edge[1]])
 
     return {
         "version": tree.version,
+        "classes": classes_meta,
+        "active_class": active_class_name,
+        "active_ascendancy": active_asc_name,
+        "art": visuals["art"],
         "nodes": nodes_out,
         "edges": edges_out,
     }
+
+
+@app.get("/api/passive-tree/art/bg/{name}")
+async def passive_tree_art_bg_endpoint(name: str):
+    from app.pob_tree_assets import get_bg_image_path
+
+    path = await asyncio.to_thread(get_bg_image_path, name)
+    if not path or not path.is_file():
+        raise HTTPException(status_code=404, detail="Passive tree background asset not found.")
+    return FileResponse(
+        str(path),
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@app.get("/api/passive-tree/art/frame/{name}")
+async def passive_tree_art_frame_endpoint(name: str):
+    from app.pob_tree_assets import get_frame_image_path
+
+    path = await asyncio.to_thread(get_frame_image_path, name)
+    if not path or not path.is_file():
+        raise HTTPException(status_code=404, detail="Passive tree frame asset not found.")
+    return FileResponse(
+        str(path),
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@app.get("/api/passive-tree/art/atlas/{state}")
+async def passive_tree_art_atlas_endpoint(state: Literal["active", "disabled"]):
+    from app.pob_tree_assets import ensure_skill_atlas
+
+    built = await asyncio.to_thread(ensure_skill_atlas, state)
+    if not built or not built[0].is_file():
+        raise HTTPException(status_code=404, detail="Passive tree skill icon atlas unavailable.")
+    return FileResponse(
+        str(built[0]),
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@app.get("/api/passive-tree/art/effects")
+async def passive_tree_art_effects_endpoint():
+    from app.pob_tree_assets import ensure_effects_atlas
+
+    built = await asyncio.to_thread(ensure_effects_atlas)
+    if not built or not built[0].is_file():
+        raise HTTPException(status_code=404, detail="Passive tree cluster effects atlas unavailable.")
+    return FileResponse(
+        str(built[0]),
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @app.post("/api/parse-item")
@@ -2981,7 +3111,18 @@ class RankLiveListingsRequest(BaseModel):
     currency: Literal["exalted", "divine", "chaos"] = "exalted"
     league: str | None = None
     max_level: int | None = None
-    max_listings: int = Field(default=8, ge=1, le=10)
+    max_listings: int = Field(default=20, ge=1, le=50)
+    goal_context: str | None = None
+    staged_items: list[dict[str, str]] | None = None
+    required_stats: list[str] | None = None
+    assume_max_quality: bool = True
+    assume_max_sockets: bool = True
+    assume_auto_runes: bool = True
+
+
+class VirtualLoadoutStatsRequest(BaseModel):
+    session_id: str
+    staged_items: list[dict[str, str]] = Field(default_factory=list)
 
 
 @app.post("/api/trade/rank-listings")
@@ -2990,7 +3131,7 @@ async def rank_live_listings_endpoint(req: RankLiveListingsRequest):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found.")
     loaded = session.get("loaded_build") or {}
-    xml_text = read_build_xml(loaded.get("pob_xml_path"))
+    xml_text = read_build_xml(loaded)
     if not xml_text:
         raise HTTPException(
             status_code=400,
@@ -3006,7 +3147,28 @@ async def rank_live_listings_endpoint(req: RankLiveListingsRequest):
         league=req.league,
         max_level=req.max_level,
         max_listings=req.max_listings,
+        goal_context=req.goal_context,
+        staged_items=req.staged_items,
+        required_stats=req.required_stats,
+        assume_max_quality=req.assume_max_quality,
+        assume_max_sockets=req.assume_max_sockets,
+        assume_auto_runes=req.assume_auto_runes,
     )
+
+
+@app.post("/api/trade/virtual-loadout-stats")
+async def virtual_loadout_stats_endpoint(req: VirtualLoadoutStatsRequest):
+    session = session_store.get_session(req.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    loaded = session.get("loaded_build") or {}
+    xml_text = read_build_xml(loaded)
+    if not xml_text:
+        raise HTTPException(
+            status_code=400,
+            detail="No PoB2 build XML is loaded in this session. Sync or import a character first.",
+        )
+    return await asyncio.to_thread(evaluate_virtual_loadout, xml_text, req.staged_items, pob_engine)
 
 
 @app.post("/api/trade/tiered-search")
@@ -3015,7 +3177,7 @@ async def tiered_trade_search_endpoint(req: TieredTradeSearchRequest):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found.")
     loaded = session.get("loaded_build") or {}
-    xml_text = read_build_xml(loaded.get("pob_xml_path"))
+    xml_text = read_build_xml(loaded)
     if not xml_text:
         raise HTTPException(
             status_code=400,
@@ -3037,7 +3199,7 @@ async def craft_evaluate_endpoint(req: CraftEvaluateRequest):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found.")
     loaded = session.get("loaded_build") or {}
-    xml_text = read_build_xml(loaded.get("pob_xml_path"))
+    xml_text = read_build_xml(loaded)
     if not xml_text:
         raise HTTPException(
             status_code=400,

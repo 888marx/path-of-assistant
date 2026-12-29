@@ -120,6 +120,8 @@ export interface MobalyticsItem {
   rune_mods?: string[];
   /** Number of rune sockets (PoB2 imports). */
   sockets?: number;
+  /** Item quality percentage (PoB2 imports). */
+  quality?: number;
 }
 
 export interface MobalyticsSkill {
@@ -163,11 +165,61 @@ export interface TreeLayoutNode {
   id: string;
   x: number;
   y: number;
-  t: "keystone" | "notable" | "jewel" | "start" | "small";
+  t: "keystone" | "notable" | "jewel" | "start" | "small" | "asc_start" | "asc_notable" | "asc_small";
   n: string;
   /** Official localized node name when UI language is non-English */
   ln?: string;
   s: string[];
+  /** Ascendancy name when node belongs to an ascendancy subtree */
+  asc?: string;
+  /** Class names starting from this main-tree start hub */
+  cls?: string[];
+  /** Tile index in the official PoE 2 skill icon atlas */
+  ic?: number;
+}
+
+export interface TreeClassMeta {
+  name: string;
+  start_id?: string | null;
+  ascendancies: string[];
+}
+
+export interface TreeArtCenter {
+  portrait: string;
+  bg: string;
+  active: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  bg_w: number;
+  bg_h: number;
+  active_w: number;
+  active_h: number;
+  start_angle: number;
+}
+
+export interface TreeArtAscendancy {
+  name: string;
+  class_name: string;
+  image: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface TreeArtMeta {
+  available: boolean;
+  version?: string;
+  tile_size?: number;
+  atlas_cols?: number;
+  effects_tile_size?: number;
+  effects_cols?: number;
+  effects?: [number, number, number][];
+  center?: TreeArtCenter;
+  ascendancies?: TreeArtAscendancy[];
+  frames?: string[];
 }
 
 export interface GemDetail {
@@ -180,10 +232,18 @@ export interface GemDetail {
   effects: string[];
 }
 
+export type TreeLayoutEdge =
+  | [string, string]
+  | [string, string, number, number, number, number, number];
+
 export interface TreeLayoutData {
   version: string;
+  classes?: TreeClassMeta[];
+  active_class?: string;
+  active_ascendancy?: string;
+  art?: TreeArtMeta;
   nodes: TreeLayoutNode[];
-  edges: [string, string][];
+  edges: TreeLayoutEdge[];
 }
 
 export interface PoBCalculatedStats {
@@ -212,6 +272,9 @@ export interface PoBCalculatedStats {
     spirit_unreserved?: number | null;
     armour?: number | null;
     evasion?: number | null;
+    evade_chance?: number | null;
+    deflection_rating?: number | null;
+    deflect_chance?: number | null;
     block_chance?: number | null;
     ehp?: number | null;
     phys_max_hit?: number | null;
@@ -1776,6 +1839,35 @@ export async function searchPoeNinjaAll(params: {
 
 // --- Live Trade Listing Ranking in PoB2 ---
 
+export interface CraftRules {
+  can_quality: boolean;
+  quality_currency?: string | null;
+  max_craft_sockets: number;
+  can_runes: boolean;
+  can_catalyst: boolean;
+  can_anoint: boolean;
+  locked: boolean;
+  lock_reason?: string | null;
+  slot_supports_quality?: boolean;
+  slot_max_sockets?: number;
+}
+
+export interface VirtualEdits {
+  quality_from?: number | null;
+  quality_to?: number | null;
+  sockets_from: number;
+  sockets_to: number;
+  runes_added: string[];
+  rune_cost_div: number;
+  anoint_added?: string | null;
+  applied_labels: string[];
+}
+
+export interface StagedLoadoutItem {
+  slot: string;
+  pob_text: string;
+}
+
 export interface RankedLiveListing {
   id: string;
   name: string;
@@ -1783,21 +1875,57 @@ export interface RankedLiveListing {
   rarity: string;
   icon?: string | null;
   corrupted?: boolean;
+  mirrored?: boolean;
+  quality?: number | null;
+  sockets?: number;
   ilvl?: number | null;
   price: { amount?: number | null; currency?: string; text: string };
   seller: string;
+  why?: string;
   whisper: string;
   mods: string[];
   trade_url?: string | null;
   verdict?: string;
+  raw_dps_pct?: number | null;
+  raw_ehp_pct?: number | null;
   dps_before?: number;
   dps_after?: number;
   dps_pct?: number | null;
   ehp_before?: number;
   ehp_after?: number;
   ehp_pct?: number | null;
-  attributes_short?: Record<string, number> | null;
+  attributes_short?: Record<string, number | { has: number; needed: number }> | null;
   changes?: Record<string, number>;
+  pob_text?: string;
+  virtual_edits?: VirtualEdits;
+  craft_rules?: CraftRules;
+}
+
+export interface StatBeforeAfter {
+  before: number;
+  after: number;
+  delta: number;
+}
+
+export interface VirtualLoadoutStatsResponse {
+  ok: boolean;
+  dps_before: number;
+  dps_after: number;
+  dps_pct: number;
+  ehp_before: number;
+  ehp_after: number;
+  ehp_pct: number;
+  defences?: {
+    life: StatBeforeAfter;
+    energy_shield: StatBeforeAfter;
+    evasion: StatBeforeAfter;
+    evade_chance: StatBeforeAfter;
+    deflection_rating: StatBeforeAfter;
+    deflect_chance: StatBeforeAfter;
+  };
+  resists: { fire: number; cold: number; lightning: number; chaos: number };
+  attributes: { str: number; dex: number; int: number; req_str: number; req_dex: number; req_int: number };
+  attributes_short?: Record<string, { has: number; needed: number }> | null;
 }
 
 export interface RankLiveListingsResponse {
@@ -1809,11 +1937,13 @@ export interface RankLiveListingsResponse {
   total?: number;
   fetched_count?: number;
   evaluated_count?: number;
+  partial?: boolean;
   disclosure?: string;
   warnings?: string[];
   ranked?: RankedLiveListing[];
   error?: string;
   message?: string;
+  retry_after_seconds?: number;
 }
 
 export async function rankLiveTradeListings(payload: {
@@ -1825,6 +1955,12 @@ export async function rankLiveTradeListings(payload: {
   league?: string | null;
   max_level?: number | null;
   max_listings?: number;
+  goal_context?: string | null;
+  staged_items?: StagedLoadoutItem[];
+  required_stats?: string[];
+  assume_max_quality?: boolean;
+  assume_max_sockets?: boolean;
+  assume_auto_runes?: boolean;
 }): Promise<RankLiveListingsResponse> {
   const res = await fetch(`${API_BASE}/api/trade/rank-listings`, {
     method: "POST",
@@ -1837,6 +1973,26 @@ export async function rankLiveTradeListings(payload: {
       typeof body?.detail === "string"
         ? body.detail
         : `Live listing ranking failed (${res.status})`
+    );
+  }
+  return body;
+}
+
+export async function evaluateVirtualLoadout(payload: {
+  session_id: string;
+  staged_items: StagedLoadoutItem[];
+}): Promise<VirtualLoadoutStatsResponse> {
+  const res = await fetch(`${API_BASE}/api/trade/virtual-loadout-stats`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(
+      typeof body?.detail === "string"
+        ? body.detail
+        : `Virtual loadout calculation failed (${res.status})`
     );
   }
   return body;

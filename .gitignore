@@ -40,6 +40,8 @@ Thumbs.db
 # licensed SFX and HyperFrames caches. Finished videos ship as release assets, not in git.
 promo/
 dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
 backend/data/item_translations.json
 backend/data/trade_price_state.*
 backend/data/app_settings.json*
@@ -48,6 +50,7 @@ backend/data/server_port.txt
 backend/data/server.pid
 backend/data/trade_data_cache.json*
 backend/data/item_icons/
+backend/data/tree_art_cache/
 backend/data/pob_gems.json
 backend/data/wiki_mechanics.json
 backend/data/poe_ninja_cache.json*

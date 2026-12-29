@@ -49,6 +49,7 @@ EXCLUDED_PREFIXES = (
     ".claude/",
     ".playwright-mcp/",
     "dist/",
+    "desktop/",
 )
 EXCLUDED_EXACT = frozenset(
     {
@@ -165,6 +166,13 @@ def stage_bundle() -> tuple[Path, list[Path]]:
         shutil.copy2(f, dst)
         seen.add(rel)
         staged_files.append(dst)
+
+    tauri_exe = ROOT / "desktop" / "src-tauri" / "target" / "release" / "PathOfAssistant-Rust.exe"
+    if tauri_exe.is_file():
+        dst_exe = stage_dir / "PathOfAssistant-Rust.exe"
+        shutil.copy2(tauri_exe, dst_exe)
+        seen.add("PathOfAssistant-Rust.exe")
+        staged_files.append(dst_exe)
 
     return stage_dir, staged_files
 

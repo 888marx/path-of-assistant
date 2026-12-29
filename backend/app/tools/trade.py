@@ -1178,7 +1178,8 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
             f"about {stale.get('age_hours', '?')} h old; a mod or league added since then may be missing."
         )
 
-    payload = {"query": query, "sort": {"statgroup.0": "desc"} if weights else {"price": "asc"}}
+    custom_sort = spec.get("sort") if isinstance(spec.get("sort"), dict) and spec.get("sort") else None
+    payload = {"query": query, "sort": custom_sort or ({"statgroup.0": "desc"} if weights else {"price": "asc"})}
     url = TRADE_SEARCH_URL.format(league=quote(league, safe="")) + "?q=" + quote(
         json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
     )

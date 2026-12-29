@@ -8,6 +8,7 @@ redis>=5.2.0
 mcp>=1.2.0
 numpy>=1.26
 pillow>=10.3
+zstandard>=0.23.0
 pypdf>=5.0.0
 pytest>=8.3.0
 pywebview>=5.3; sys_platform == "win32"

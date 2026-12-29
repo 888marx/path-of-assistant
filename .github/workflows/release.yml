@@ -68,6 +68,24 @@ jobs:
             exit 1
           }
 
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "desktop/src-tauri -> target"
+
+      - name: Build native Tauri desktop executable
+        working-directory: desktop/src-tauri
+        shell: pwsh
+        run: |
+          cargo build --release
+          if (-not (Test-Path "target\release\PathOfAssistant-Rust.exe")) {
+            Write-Error "PathOfAssistant-Rust.exe was not produced."
+            exit 1
+          }
+
       - name: Build Windows zip and Setup.exe
         shell: pwsh
         run: |

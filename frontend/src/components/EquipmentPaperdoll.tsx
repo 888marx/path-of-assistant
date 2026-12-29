@@ -9,6 +9,7 @@ import {
   BuildGuide,
   ItemRating,
   MobalyticsItem,
+  RankedLiveListing,
   SquireSkill,
   deleteBuildGuide,
   deleteSquireItem,
@@ -36,6 +37,7 @@ interface EquipmentPaperdollProps {
   sessionId: string | null;
   variantIdx: number;
   onSelectElement: (el: AttachedBuildElement) => void;
+  onCompareListing?: (slot: string, listing: RankedLiveListing, allListings: RankedLiveListing[]) => void;
 }
 
 /** Slot ids of weapon sets 1, 2 and 3: mainHand, mainHandSwap, mainHandSet3 */
@@ -101,12 +103,6 @@ function GearCard({
   const { ts } = useI18n();
   const itemRating = item && !dragPrefix ? ratings[item.slot] : null;
   const rating = itemRating?.rating ?? null;
-  const showRatingNote = Boolean(
-    itemRating &&
-      (itemRating.explanation ||
-        itemRating.guide_note ||
-        (itemRating.synergies && itemRating.synergies.length > 0))
-  );
   const selected = useContext(SelectedContext) === item?.slot;
   const socketInfo = item ? splitMods(item) : null;
   const rarityBar = !item
@@ -252,33 +248,6 @@ function GearCard({
             ))}
           </div>
         )}
-
-        {showRatingNote && itemRating && (
-          <div className="mt-1.5 space-y-1 border-t border-[#22222a] pt-1.5">
-            {itemRating.explanation && (
-              <div className="text-[10.5px] leading-snug text-[#d0ced8]">
-                {itemRating.explanation}
-              </div>
-            )}
-            {itemRating.guide_note && (
-              <div className="text-[10px] leading-snug text-[#c4b5fd]">
-                {itemRating.guide_note}
-              </div>
-            )}
-            {itemRating.synergies && itemRating.synergies.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                {itemRating.synergies.slice(0, 3).map((theme) => (
-                  <span
-                    key={theme}
-                    className="rounded border border-[#3d2d5c] bg-[#1b1629] px-1.5 py-px text-[9px] font-medium text-[#c4b5fd]"
-                  >
-                    {theme}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );
@@ -407,6 +376,7 @@ export default function EquipmentPaperdoll({
   sessionId,
   variantIdx,
   onSelectElement,
+  onCompareListing,
 }: EquipmentPaperdollProps) {
   const { t, ts } = useI18n();
   const [hovered, setHoveredItem] = useState<MobalyticsItem | null>(null);
@@ -863,8 +833,8 @@ export default function EquipmentPaperdoll({
       )}
 
       {view === "squire" ? (
-        <div className="w-full overflow-x-auto pb-0.5">
-          <div ref={boardRef} className="relative mx-auto w-fit rounded-xl border border-[#22222a] bg-[#0e0e13]/90 px-4 py-3.5 shadow-[0_16px_50px_rgba(0,0,0,0.75)]">
+        <div ref={boardRef} className="w-full overflow-x-auto pb-0.5">
+          <div className="relative mx-auto w-fit rounded-xl border border-[#22222a] bg-[#0e0e13]/90 px-4 py-3.5 shadow-[0_16px_50px_rgba(0,0,0,0.75)]">
             <div className="grid grid-cols-[112px_124px_112px] grid-rows-[82px_58px_82px] gap-2.5">
               <SlotBox
                 item={squireBySlot.mainHand}
@@ -1077,7 +1047,7 @@ export default function EquipmentPaperdoll({
         )}
 
         {/* Equipped Gear Cards */}
-        <div className="grid grid-cols-1 gap-2.5 [@container(min-width:520px)]:grid-cols-2 [@container(min-width:960px)]:grid-cols-3 [@container(min-width:1320px)]:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2.5 [@container(min-width:500px)]:grid-cols-2 [@container(min-width:860px)]:grid-cols-3 [@container(min-width:1180px)]:grid-cols-4 [@container(min-width:1520px)]:grid-cols-5">
           <GearCard item={bySlot[`mainHand${shownSet.suffix}`]} label={ts("Main Hand")} onSelect={setAdvised} onHover={setHovered} />
           <GearCard item={bySlot[`offHand${shownSet.suffix}`]} label={ts("Off Hand")} onSelect={setAdvised} onHover={setHovered} />
           <GearCard item={bySlot.helmet} label={ts("Helmet")} onSelect={setAdvised} onHover={setHovered} />
@@ -1163,10 +1133,9 @@ export default function EquipmentPaperdoll({
         </div>
       )}
 
-      {!advised && hovered && hoveredBox && (
+      {view !== "character" && !advised && hovered && hoveredBox && (
         <ItemHoverCard
           item={hovered}
-          rating={view === "character" ? ratings[hovered.slot] : undefined}
           box={hoveredBox}
           board={boardRef.current?.getBoundingClientRect()}
         />
@@ -1175,6 +1144,7 @@ export default function EquipmentPaperdoll({
         <ItemAdvicePopover
           key={advised.item.slot}
           item={advised.item}
+          rating={ratings[advised.item.slot]}
           box={advised.box}
           board={boardRef.current?.getBoundingClientRect()}
           sessionId={sessionId}
@@ -1185,6 +1155,14 @@ export default function EquipmentPaperdoll({
             onSelectElement(makeItemElement(advised.item));
             setAdvised(null);
           }}
+          onCompareListing={
+            onCompareListing
+              ? (slot, listing, all) => {
+                  onCompareListing(slot, listing, all);
+                  setAdvised(null);
+                }
+              : undefined
+          }
           onClose={closeAdvice}
         />
       )}

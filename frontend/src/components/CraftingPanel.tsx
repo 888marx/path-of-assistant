@@ -590,7 +590,7 @@ export default function CraftingPanel({
   const fracturedSet = new Set(itemState.fractured_ids);
 
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 pb-6">
+    <div className="flex w-full flex-col gap-3 pb-6">
       {/* Base & Item Controls */}
       <div className="space-y-2 rounded border border-[#262631] bg-[#121218] p-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -691,7 +691,7 @@ export default function CraftingPanel({
             </div>
           )}
         </div>
-        <div className="grid grid-cols-1 gap-2 p-2.5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 p-2.5 [@container(min-width:640px)]:grid-cols-2">
           <div>
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#a78bfa]">
               Prefixes ({itemState.prefixes.length}/{itemState.rarity === "magic" ? 1 : 3})
@@ -1108,7 +1108,7 @@ export default function CraftingPanel({
           {poolLoading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#a78bfa]" />}
         </div>
 
-        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 [@container(min-width:860px)]:grid-cols-2">
           <ModGroupList
             title="Prefixes"
             groups={filteredPrefixes}

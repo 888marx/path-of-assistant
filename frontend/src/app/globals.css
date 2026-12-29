@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    font-size: clamp(14px, calc(12.5px + 0.14vw), 16.5px);
+  }
+
   html,
   body {
     height: 100%;
@@ -264,4 +268,43 @@ html:lang(ko) .font-mono {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Scale Tailwind arbitrary pixel font utilities fluidly with the root rem size
+   without using CSS zoom (which breaks canvas hit-testing and popover coordinates). */
+.text-\[8px\] {
+  font-size: 0.5rem;
+}
+.text-\[8\.5px\] {
+  font-size: 0.53125rem;
+}
+.text-\[9px\] {
+  font-size: 0.5625rem;
+}
+.text-\[9\.5px\] {
+  font-size: 0.59375rem;
+}
+.text-\[10px\] {
+  font-size: 0.625rem;
+}
+.text-\[10\.5px\] {
+  font-size: 0.65625rem;
+}
+.text-\[11px\] {
+  font-size: 0.6875rem;
+}
+.text-\[11\.5px\] {
+  font-size: 0.71875rem;
+}
+.text-\[12px\] {
+  font-size: 0.75rem;
+}
+.text-\[13px\] {
+  font-size: 0.8125rem;
+}
+.text-\[13\.5px\] {
+  font-size: 0.84375rem;
+}
+.text-\[15px\] {
+  font-size: 0.9375rem;
 }

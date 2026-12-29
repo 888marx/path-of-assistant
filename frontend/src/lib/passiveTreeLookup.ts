@@ -76,7 +76,7 @@ export function buildPassiveNodeLookup(layout: TreeLayoutData): PassiveNodeLooku
 
   for (const node of layout.nodes) {
     nodeMap.set(node.id, node);
-    if (node.t === "keystone" || node.t === "notable") {
+    if (node.t === "keystone" || node.t === "notable" || node.t === "asc_notable") {
       const name = (node.n || "").trim();
       if (name.length >= 3) {
         const lower = name.toLowerCase();

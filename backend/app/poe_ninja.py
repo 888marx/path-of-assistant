@@ -82,6 +82,9 @@ _TYPE_ALIASES: dict[str, str] = {
 _index_cache: tuple[float, list[dict[str, Any]]] | None = None
 _overview_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 _search_index_cache: dict[str, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
+_search_index_lower_cache: dict[str, tuple[float, dict[str, tuple[str, ...]]]] = {}
+_search_results_cache: dict[tuple[str, str, int], tuple[float, dict[str, Any]]] = {}
+_SEARCH_RESULTS_CACHE_MAX = 128
 
 _CURRENCY_CONTEXT_RE = re.compile(
     r"\b("
@@ -433,6 +436,39 @@ def _apply_filter_and_limit(
     return {**overview, "items": items}
 
 
+def _store_search_index(league_slug: str, clean: dict[str, list[dict[str, Any]]], now: float) -> None:
+    key = league_slug.lower()
+    _search_index_cache[key] = (now, clean)
+    _search_index_lower_cache[key] = (
+        now,
+        {
+            cat_id: tuple(str(e.get("name") or "").lower() for e in entries if e.get("name"))
+            for cat_id, entries in clean.items()
+        },
+    )
+    # Invalidate cached search results for this league whenever the index refreshes.
+    stale_keys = [k for k in _search_results_cache if k[0] == key]
+    for k in stale_keys:
+        _search_results_cache.pop(k, None)
+
+
+def _get_warm_search_index_lower(league_slug: str) -> dict[str, tuple[str, ...]] | None:
+    key = league_slug.lower()
+    now = time.time()
+    cached = _search_index_cache.get(key)
+    if not cached or (now - cached[0]) >= CACHE_TTL_S:
+        return None
+    cached_lower = _search_index_lower_cache.get(key)
+    if cached_lower and cached_lower[0] == cached[0]:
+        return cached_lower[1]
+    lowered = {
+        cat_id: tuple(str(e.get("name") or "").lower() for e in entries if e.get("name"))
+        for cat_id, entries in cached[1].items()
+    }
+    _search_index_lower_cache[key] = (cached[0], lowered)
+    return lowered
+
+
 async def _fetch_search_index(
     league_name: str, league_slug: str, client: httpx.AsyncClient, force: bool = False
 ) -> dict[str, list[dict[str, Any]]]:
@@ -451,7 +487,7 @@ async def _fetch_search_index(
             for cat_id, entries in raw_items.items():
                 if isinstance(entries, list):
                     clean[str(cat_id)] = [e for e in entries if isinstance(e, dict)]
-            _search_index_cache[key] = (now, clean)
+            _store_search_index(key, clean, now)
             return clean
     except Exception:
         logger.debug("Could not fetch poe.ninja search index (%s)", league_name, exc_info=True)
@@ -515,6 +551,9 @@ async def fetch_poe_ninja_overview(
             )
             _overview_cache[mem_key] = (time.time(), normalized)
             _write_disk_cache(_disk_cache_key(league_slug, canonical_type), normalized)
+            stale_keys = [k for k in _search_results_cache if k[0] == league_slug.lower()]
+            for k in stale_keys:
+                _search_results_cache.pop(k, None)
             return _apply_filter_and_limit(normalized, query=query, limit=limit)
     except Exception as exc:
         logger.debug("poe.ninja fetch failed (%s, %s): %s", league_name, canonical_type, exc)
@@ -549,29 +588,52 @@ async def search_poe_ninja_all(
         }
 
     q_lower = q.lower()
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    league_name = (league or "").strip() or DEFAULT_LEAGUE_NAME
+    cleaned_league = (league or "").strip()
+    league_name = cleaned_league or DEFAULT_LEAGUE_NAME
     league_slug = _slugify(league_name) or DEFAULT_LEAGUE_SLUG
+    now = time.time()
 
-    search_index: dict[str, list[dict[str, Any]]] = {}
-    try:
-        async with httpx.AsyncClient(
-            timeout=10.0, follow_redirects=True, headers=headers
-        ) as client:
-            league_name, league_slug = await resolve_league(league, client=client)
-            search_index = await _fetch_search_index(league_name, league_slug, client, force=force)
-    except Exception:
-        logger.debug("Could not resolve league/search index for poe.ninja search", exc_info=True)
+    # Fast path: resolve league & search index from memory without constructing httpx.AsyncClient.
+    index_lower: dict[str, tuple[str, ...]] | None = None
+    if not force and _index_cache and (now - _index_cache[0]) < CACHE_TTL_S:
+        if cleaned_league:
+            matched = _match_league_from_index(cleaned_league, _index_cache[1])
+            league_name, league_slug = matched if matched else (cleaned_league, _slugify(cleaned_league) or DEFAULT_LEAGUE_SLUG)
+        else:
+            league_name, league_slug = _pick_default_league_from_index(_index_cache[1])
+        index_lower = _get_warm_search_index_lower(league_slug)
+        if index_lower is not None:
+            res_key = (league_slug.lower(), q_lower, int(limit or 0))
+            cached_res = _search_results_cache.get(res_key)
+            if cached_res and (now - cached_res[0]) < CACHE_TTL_S:
+                return cached_res[1]
+
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if index_lower is None:
+        search_index: dict[str, list[dict[str, Any]]] = {}
+        try:
+            async with httpx.AsyncClient(
+                timeout=10.0, follow_redirects=True, headers=headers
+            ) as client:
+                league_name, league_slug = await resolve_league(league, client=client)
+                search_index = await _fetch_search_index(league_name, league_slug, client, force=force)
+        except Exception:
+            logger.debug("Could not resolve league/search index for poe.ninja search", exc_info=True)
+        if search_index:
+            index_lower = _get_warm_search_index_lower(league_slug) or {
+                cat_id: tuple(str(e.get("name") or "").lower() for e in entries if e.get("name"))
+                for cat_id, entries in search_index.items()
+            }
 
     matched_cats: list[str] = []
-    if search_index:
+    if index_lower:
         for spec in CATEGORY_SPECS:
             cat_id = spec["id"]
             if q_lower in spec["label"].lower() or q_lower in cat_id.lower():
                 matched_cats.append(cat_id)
                 continue
-            entries = search_index.get(cat_id) or []
-            if any(q_lower in str(e.get("name") or "").lower() for e in entries):
+            names = index_lower.get(cat_id) or ()
+            if any(q_lower in name for name in names):
                 matched_cats.append(cat_id)
     else:
         # Fallback if search index endpoint is unavailable: search already-cached categories + General core
@@ -625,7 +687,7 @@ async def search_poe_ninja_all(
     if limit and limit > 0:
         merged = merged[:limit]
 
-    return {
+    payload = {
         "ok": True,
         "source": "poe.ninja",
         "league": league_name,
@@ -637,6 +699,12 @@ async def search_poe_ninja_all(
         "core_rates": core_rates,
         "items": merged,
     }
+    if not force and not any_stale and index_lower is not None:
+        if len(_search_results_cache) >= _SEARCH_RESULTS_CACHE_MAX:
+            oldest_key = min(_search_results_cache, key=lambda k: _search_results_cache[k][0])
+            _search_results_cache.pop(oldest_key, None)
+        _search_results_cache[(league_slug.lower(), q_lower, int(limit or 0))] = (time.time(), payload)
+    return payload
 
 
 def needs_currency_context(text: str) -> bool:

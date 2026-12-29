@@ -30,6 +30,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import statistics
 import time
 import uuid
@@ -46,6 +47,7 @@ from app.tools.trade import HEADERS, TRADE_SITE, build_trade_query, load_trade_d
 SEARCH_URL = TRADE_SITE + "/api/trade2/search/poe2/{league}"
 FETCH_URL = TRADE_SITE + "/api/trade2/fetch/{ids}?query={query_id}"
 FETCH_BATCH = 10  # the fetch endpoint takes at most 10 ids per request
+MAX_LISTINGS_FETCH = 50  # up to 5 fetch batches per slot scan
 LISTINGS_TO_READ = 20  # -> two fetch requests
 CHEAPEST_SHOWN = 5
 CACHE_TTL_SECONDS = 5 * 60
@@ -426,12 +428,49 @@ def summarize_listings(items: list[dict[str, Any]], total: int, partial: bool = 
         by_currency.setdefault(currency, []).append(amount)
         item = it.get("item") or {}
         if len(cheapest) < CHEAPEST_SHOWN:
+            listing = it.get("listing") or {}
+            account = listing.get("account") or {}
+            seller = str(account.get("lastCharacterName") or account.get("name") or "").strip()
+            whisper = str(listing.get("whisper") or "").strip()
+            mods: list[str] = []
+            for mod_key in (
+                "enchantMods",
+                "implicitMods",
+                "fracturedMods",
+                "explicitMods",
+                "desecratedMods",
+                "craftedMods",
+                "runeMods",
+            ):
+                raw_mods = item.get(mod_key)
+                if isinstance(raw_mods, list):
+                    for entry in raw_mods:
+                        raw_text = None
+                        if isinstance(entry, str):
+                            raw_text = entry
+                        elif isinstance(entry, dict):
+                            desc = entry.get("description") or entry.get("text")
+                            if isinstance(desc, str):
+                                raw_text = desc
+                        if not raw_text:
+                            continue
+                        for line in raw_text.splitlines():
+                            cleaned = re.sub(r"\[(?:[^|\]]*\|)?([^\]]+)\]", r"\1", line).strip()
+                            if cleaned:
+                                mods.append(cleaned)
             name = " ".join(x for x in (item.get("name"), item.get("typeLine") or item.get("baseType")) if x)
-            cheapest.append({
+            entry_row: dict[str, Any] = {
                 "price": f"{_fmt_amount(amount)} {currency}",
                 "item": name,
-                "listed": (it.get("listing") or {}).get("indexed"),
-            })
+                "listed": listing.get("indexed"),
+            }
+            if seller:
+                entry_row["seller"] = seller
+            if whisper:
+                entry_row["whisper"] = whisper
+            if mods:
+                entry_row["mods"] = mods
+            cheapest.append(entry_row)
     matched = "10,000+" if total >= 10000 else str(total)  # the search API stops counting at 10,000
     if first is None:
         summary = f"No priced listings among the cheapest results ({matched} match)."
@@ -619,7 +658,13 @@ def _refusal(link: dict[str, Any], data: dict[str, Any]) -> dict[str, Any] | Non
     return None
 
 
-def _before_sending(guard: RateGuard, keys: list[str], link: dict[str, Any] | None) -> dict[str, Any] | None:
+def _before_sending(
+    guard: RateGuard,
+    keys: list[str],
+    link: dict[str, Any] | None,
+    *,
+    min_fetches: int | None = None,
+) -> dict[str, Any] | None:
     """A cached result or a refusal that needs no network; None = the check may go ahead."""
     for key in keys:
         hit = guard.cache.get(key)
@@ -627,7 +672,7 @@ def _before_sending(guard: RateGuard, keys: list[str], link: dict[str, Any] | No
             return {**hit[1], "cached": True}
     if guard.state_error:
         return _state_unavailable(guard, link)
-    fetches = math.ceil(LISTINGS_TO_READ / FETCH_BATCH)
+    fetches = min_fetches if min_fetches is not None else math.ceil(LISTINGS_TO_READ / FETCH_BATCH)
     wait = max(guard.wait_needed("search", 1), guard.wait_needed("fetch", fetches))
     if wait > 0:
         return _limited(wait, link)
@@ -826,13 +871,19 @@ async def _locked_price_check(
 async def fetch_trade_listings(
     spec: dict[str, Any],
     *,
-    max_listings: int = 8,
+    max_listings: int = 20,
+    max_wait_s: float = 0.0,
     client: httpx.AsyncClient | None = None,
     guard: RateGuard = GUARD,
     data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Fetch up to ``max_listings`` live trade listings (1 search + 1 fetch) using the same opt-in guard."""
-    cap = max(1, min(int(max_listings or 8), FETCH_BATCH))
+    """Fetch up to ``max_listings`` live trade listings (1 search + multi-batch fetches of 10) using the same opt-in guard.
+
+    When ``max_wait_s > 0``, politely sleeps through short ``RateGuard`` cooldowns (up to
+    ``max_wait_s`` total) instead of failing immediately with ``rate_limited``.
+    """
+    cap = max(1, min(int(max_listings or 20), MAX_LISTINGS_FETCH))
+    remaining_wait = max(0.0, float(max_wait_s or 0.0))
     data = data or _memory_trade_data()
     if not price_check_enabled():
         return {"ok": False, **_disabled(spec, data)}
@@ -840,10 +891,21 @@ async def fetch_trade_listings(
     spec_key = f"listings:{cap}:" + json.dumps(spec, sort_keys=True, default=str)
     try:
         if data is None:
-            async with _lock, _process_lock(guard):
-                guard.load()
-                early = _before_sending(guard, [spec_key], None)
-            if early:
+            for _attempt in range(3):
+                async with _lock, _process_lock(guard):
+                    guard.load()
+                    early = _before_sending(guard, [spec_key], None, min_fetches=1)
+                if not early:
+                    break
+                if (
+                    early.get("error") == "rate_limited"
+                    and remaining_wait > 0
+                    and float(early.get("retry_after_seconds") or 0) <= remaining_wait
+                ):
+                    sleep_s = float(early["retry_after_seconds"]) + 0.35
+                    remaining_wait = max(0.0, remaining_wait - sleep_s)
+                    await asyncio.sleep(sleep_s)
+                    continue
                 return {"ok": False, **early} if early.get("error") else early
             try:
                 data = await load_trade_data()
@@ -860,73 +922,111 @@ async def fetch_trade_listings(
         query_key = f"listings:{cap}:" + json.dumps([link["league"], link["query"]], sort_keys=True)
         keys = [spec_key, query_key]
 
-        async with _lock, _process_lock(guard):
-            guard.load()
-            try:
-                early = _before_sending(guard, keys, link)
-                if early:
-                    return {"ok": False, **early} if early.get("error") else early
-
-                base = {
-                    "url": link["url"],
-                    "league": link["league"],
-                    "warnings": link["warnings"],
-                }
-                own_client = client is None
-                http = client or httpx.AsyncClient(headers=HEADERS, timeout=REQUEST_TIMEOUT_SECONDS)
+        for _attempt in range(4):
+            wait_before_retry: float | None = None
+            async with _lock, _process_lock(guard):
+                guard.load()
                 try:
-                    guard.record_check()
-                    search_url = SEARCH_URL.format(league=quote(link["league"]))
-                    found, error = await _request(
-                        guard, "search", lambda: http.post(search_url, json=link["query"]), link
-                    )
-                    if error:
-                        return {"ok": False, **base, **error}
-                    ids = (
-                        [i for i in (found.get("result") or []) if isinstance(i, str)]
-                        if isinstance(found.get("result"), list)
-                        else []
-                    )
-                    query_id = str(found.get("id") or "")
-                    try:
-                        total = int(found.get("total") or len(ids))
-                    except (TypeError, ValueError):
-                        total = len(ids)
+                    early = _before_sending(guard, keys, link, min_fetches=1)
+                    if early:
+                        if (
+                            early.get("error") == "rate_limited"
+                            and remaining_wait > 0
+                            and float(early.get("retry_after_seconds") or 0) <= remaining_wait
+                        ):
+                            wait_before_retry = float(early["retry_after_seconds"]) + 0.35
+                        else:
+                            return {"ok": False, **early} if early.get("error") else early
+                    else:
+                        base = {
+                            "url": link["url"],
+                            "league": link["league"],
+                            "warnings": link["warnings"],
+                        }
+                        own_client = client is None
+                        http = client or httpx.AsyncClient(headers=HEADERS, timeout=REQUEST_TIMEOUT_SECONDS)
+                        partial = False
+                        try:
+                            guard.record_check()
+                            search_url = SEARCH_URL.format(league=quote(link["league"]))
+                            found, error = await _request(
+                                guard, "search", lambda: http.post(search_url, json=link["query"]), link
+                            )
+                            if error:
+                                return {"ok": False, **base, **error}
+                            ids = (
+                                [i for i in (found.get("result") or []) if isinstance(i, str)]
+                                if isinstance(found.get("result"), list)
+                                else []
+                            )
+                            query_id = str(found.get("id") or "")
+                            try:
+                                total = int(found.get("total") or len(ids))
+                            except (TypeError, ValueError):
+                                total = len(ids)
 
-                    items: list[dict[str, Any]] = []
-                    if ids:
-                        wait = guard.wait_needed("fetch", 1)
-                        if wait > 0:
-                            return {"ok": False, **base, **_limited(wait, link)}
-                        picked_ids = ids[:cap]
-                        fetch_url = FETCH_URL.format(
-                            ids=",".join(picked_ids), query_id=quote(query_id)
-                        )
-                        got, error = await _request(
-                            guard, "fetch", lambda: http.get(fetch_url), link
-                        )
-                        if error:
-                            return {"ok": False, **base, **error}
-                        batch = got.get("result")
-                        items = [x for x in (batch if isinstance(batch, list) else []) if isinstance(x, dict)]
+                            items: list[dict[str, Any]] = []
+                            capped_ids = ids[:cap]
+                            for start in range(0, len(capped_ids), FETCH_BATCH):
+                                wait = guard.wait_needed("fetch", 1)
+                                if wait > 0:
+                                    if remaining_wait > 0 and wait <= remaining_wait:
+                                        sleep_s = wait + 0.35
+                                        remaining_wait = max(0.0, remaining_wait - sleep_s)
+                                        await asyncio.sleep(sleep_s)
+                                        wait = guard.wait_needed("fetch", 1)
+                                    if wait > 0:
+                                        if items:
+                                            partial = True
+                                            break
+                                        return {"ok": False, **base, **_limited(wait, link)}
+                                picked_ids = capped_ids[start:start + FETCH_BATCH]
+                                fetch_url = FETCH_URL.format(
+                                    ids=",".join(picked_ids), query_id=quote(query_id)
+                                )
+                                got, error = await _request(
+                                    guard, "fetch", lambda: http.get(fetch_url), link
+                                )
+                                if error:
+                                    if items:
+                                        partial = True
+                                        break
+                                    return {"ok": False, **base, **error}
+                                batch = got.get("result")
+                                items.extend(
+                                    x for x in (batch if isinstance(batch, list) else []) if isinstance(x, dict)
+                                )
+                        finally:
+                            if own_client:
+                                await http.aclose()
+
+                        payload = {
+                            "ok": True,
+                            **base,
+                            "query_id": query_id,
+                            "total": total,
+                            "listings": items,
+                            "partial": partial,
+                            "disclosure": DISCLOSURE,
+                        }
+                        now = guard.clock()
+                        for key in keys:
+                            guard.cache[key] = (now, payload)
+                        return {**payload, "cached": False}
                 finally:
-                    if own_client:
-                        await http.aclose()
+                    guard.save()
 
-                payload = {
-                    "ok": True,
-                    **base,
-                    "query_id": query_id,
-                    "total": total,
-                    "listings": items,
-                    "disclosure": DISCLOSURE,
-                }
-                now = guard.clock()
-                for key in keys:
-                    guard.cache[key] = (now, payload)
-                return {**payload, "cached": False}
-            finally:
-                guard.save()
+            if wait_before_retry is not None:
+                remaining_wait = max(0.0, remaining_wait - wait_before_retry)
+                await asyncio.sleep(wait_before_retry)
+                continue
+        return {
+            "ok": False,
+            "url": link["url"],
+            "league": link["league"],
+            "warnings": link["warnings"],
+            **_limited(2.0, link),
+        }
     except LockBusy:
         return {
             "ok": False,

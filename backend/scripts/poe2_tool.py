@@ -82,6 +82,7 @@ from app.skill_trial import spirit_skills, try_skill
 from app.support_advice import MAX_TIER, support_advice
 from app.tools.trade import EQUIPMENT_FILTERS, STAT_TYPE_ALIASES, STAT_TYPES, build_trade_search_link
 from app.tools.trade_price import price_check
+from app.live_trade_ranker import rank_live_listings
 from app.build_check import build_check
 from app.build_mechanics import explain_conditions
 from app.tools.wiki import (
@@ -270,6 +271,19 @@ def main() -> None:
     p_tr.add_argument("--id", dest="build_id", default=None, help="PoB2 build id: weigh the mods of --slot for this build")
     p_tr.add_argument("--slot", default=None, help="PoB2 slot to improve, e.g. 'Ring 1', 'Weapon 2', 'Boots' (with --id)")
 
+    p_trk = sub.add_parser(
+        "trade-rank",
+        help="Fetch live PoE 2 trade listings (with mods, seller, price, whisper) and rank top matches in headless PoB2",
+    )
+    p_trk.add_argument("--id", dest="build_id", required=True, help="PoB2 build id")
+    p_trk.add_argument("--slot", required=True, help="PoB2 slot to improve, e.g. 'Body Armour', 'Amulet', 'Ring 1', 'Weapon 2'")
+    p_trk.add_argument("--max-price", type=float, required=True, help="Maximum asking price")
+    p_trk.add_argument("--currency", dest="price_currency", default="divine", help="divine (default), exalted, chaos...")
+    p_trk.add_argument("--focus", default="balanced", choices=["balanced", "offense", "defence"])
+    p_trk.add_argument("--league", default=None, help="Trade league (default: current softcore league)")
+    p_trk.add_argument("--max-level", type=int, default=None, help="Max required character level")
+    p_trk.add_argument("--limit", type=int, default=20, help="How many live listings to evaluate in PoB2 (1-50, default: 20)")
+
     p_eq = sub.add_parser(
         "equip-compared",
         help="The user equipped the item of the last overlay comparison: update that session's build",
@@ -447,6 +461,27 @@ def main() -> None:
             out = {"error": "A PoB2-weighted link needs both --id <PoB2 build id> and --slot <PoB2 slot>."}
         else:
             out = asyncio.run(build_trade_search_link(spec))
+    elif args.cmd == "trade-rank":
+        xml = stored_build_xml(args.build_id)
+        if not xml:
+            out = {"ok": False, "error": "build_not_found", "message": f"No stored PoB2 build found for id '{args.build_id}'."}
+        else:
+            try:
+                out = asyncio.run(
+                    rank_live_listings(
+                        xml,
+                        args.slot,
+                        args.focus,
+                        args.max_price,
+                        args.price_currency,
+                        pob_engine,
+                        league=args.league,
+                        max_level=args.max_level,
+                        max_listings=max(1, min(int(args.limit), 50)),
+                    )
+                )
+            finally:
+                pob_engine.shutdown()
     elif args.cmd == "passive-respec":
         options = {"goal": args.goal, "points": args.points, "mode": args.mode, "weapon_set": args.weapon_set}
         out = (

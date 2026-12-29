@@ -359,7 +359,7 @@ export default function CurrencyPanel({ focusSearchTick = 0, onAskAssistant }: C
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 pb-6">
+    <div className="flex w-full flex-col gap-3 pb-6">
       {/* Header & Quick Converter */}
       <div className="space-y-2.5 rounded-md border border-[#22222a] bg-[#121218] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -613,7 +613,7 @@ export default function CurrencyPanel({ focusSearchTick = 0, onAskAssistant }: C
             : "No items available in this category."}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2 [@container(min-width:560px)]:grid-cols-2 [@container(min-width:920px)]:grid-cols-3 [@container(min-width:1240px)]:grid-cols-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(235px,1fr))] gap-2">
           {displayItems.map((item) => {
             const change = item.change_7d_pct ?? null;
             const positive = change !== null && change >= 0;

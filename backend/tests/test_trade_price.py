@@ -908,3 +908,166 @@ def test_price_check_sends_a_same_text_mod_as_one_either_group():
     sent = json.loads(calls[0].content)["query"]["stats"]
     assert [g["type"] for g in sent] == ["count"] and sent[0]["value"] == {"min": 1}
     assert [f["id"] for f in sent[0]["filters"]] == ["explicit.stat_3981240776", "explicit.stat_2704225257"]
+
+
+def test_summarize_listings_includes_seller_whisper_and_mods():
+    items = [
+        {
+            "listing": {
+                "indexed": "2026-12-29T00:00:00Z",
+                "price": {"amount": 3, "currency": "divine"},
+                "account": {"lastCharacterName": "ArmorVendor", "name": "vendor_acct"},
+                "whisper": "@ArmorVendor Hi, I would like to buy your Spirit Veil Slipstrike Vest",
+            },
+            "item": {
+                "name": "Spirit Veil",
+                "typeLine": "Slipstrike Vest",
+                "implicitMods": ["+20 to Spirit"],
+                "explicitMods": ["+110 to maximum Life", "+38% to Fire Resistance"],
+                "runeMods": ["+12% to Cold Resistance"],
+            },
+        }
+    ]
+    out = trade_price.summarize_listings(items, total=1)
+    entry = out["cheapest"][0]
+    assert entry["price"] == "3 divine"
+    assert entry["item"] == "Spirit Veil Slipstrike Vest"
+    assert entry["seller"] == "ArmorVendor"
+    assert entry["whisper"].startswith("@ArmorVendor")
+    assert entry["mods"] == [
+        "+20 to Spirit",
+        "+110 to maximum Life",
+        "+38% to Fire Resistance",
+        "+12% to Cold Resistance",
+    ]
+
+
+def test_summarize_listings_parses_poe2_dict_mods_and_strips_markup():
+    items = [
+        {
+            "listing": {
+                "indexed": "2026-12-29T00:00:00Z",
+                "price": {"amount": 4, "currency": "divine"},
+                "account": {"name": "BowSeller"},
+            },
+            "item": {
+                "name": "Carrion Twine",
+                "typeLine": "Tribal Bow",
+                "implicitMods": [{"description": "Targets can be affected by +1 of your [Poison|Poisons]"}],
+                "explicitMods": [
+                    {"description": "Adds 14 to 23 [Physical|Physical] Damage"},
+                    {"description": "Grants 3 Life per Enemy [Hit]"},
+                ],
+                "desecratedMods": [{"description": "+3 to Level of all [Projectile|Projectile] Skills"}],
+            },
+        }
+    ]
+    out = trade_price.summarize_listings(items, total=1)
+    assert out["cheapest"][0]["mods"] == [
+        "Targets can be affected by +1 of your Poisons",
+        "Adds 14 to 23 Physical Damage",
+        "Grants 3 Life per Enemy Hit",
+        "+3 to Level of all Projectile Skills",
+    ]
+
+
+def test_fetch_trade_listings_waits_out_short_rate_limit_when_max_wait_set(monkeypatch):
+    clock = [100.0]
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float):
+        slept.append(seconds)
+        clock[0] += seconds
+
+    guard = RateGuard(clock=lambda: clock[0])
+    guard.rules["search"] = [(2, 2, 0)]  # budget(2) = 1 under 50% IP share
+    guard.sent["search"].append(99.5)  # 1.5s remaining until 101.5
+
+    calls: list[httpx.Request] = []
+
+    async def run_no_wait():
+        async with _client(calls) as client:
+            return await trade_price.fetch_trade_listings(
+                {"category": "ring"}, client=client, guard=guard, data=DATA, max_wait_s=0.0
+            )
+
+    async def run_with_wait():
+        async with _client(calls) as client:
+            return await trade_price.fetch_trade_listings(
+                {"category": "ring"}, client=client, guard=guard, data=DATA, max_wait_s=5.0
+            )
+
+    monkeypatch.setattr(trade_price.asyncio, "sleep", fake_sleep)
+    immediate = asyncio.run(run_no_wait())
+    assert immediate["ok"] is False and immediate["error"] == "rate_limited"
+    assert not slept
+
+    waited = asyncio.run(run_with_wait())
+    assert waited["ok"] is True
+    assert slept and slept[0] >= 1.5
+
+
+def test_fetch_trade_listings_multi_batch_fetches_up_to_cap():
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.method == "POST":
+            return httpx.Response(
+                200,
+                headers=SEARCH_HEADERS,
+                json={"id": "QM1", "total": 120, "result": [f"id{i}" for i in range(35)]},
+            )
+        n = len(request.url.path.rsplit("/", 1)[1].split(","))
+        return httpx.Response(
+            200,
+            headers=FETCH_HEADERS,
+            json={"result": [listing(1 + i % 3) for i in range(n)]},
+        )
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await trade_price.fetch_trade_listings(
+                {"category": "ring"}, max_listings=25, client=client, guard=RateGuard(), data=DATA
+            )
+
+    out = asyncio.run(run())
+    assert [c.method for c in calls] == ["POST", "GET", "GET", "GET"]
+    batch_sizes = [len(c.url.path.rsplit("/", 1)[1].split(",")) for c in calls[1:]]
+    assert batch_sizes == [10, 10, 5]
+    assert out["ok"] is True
+    assert len(out["listings"]) == 25
+    assert out["partial"] is False
+
+
+def test_fetch_trade_listings_returns_partial_when_second_batch_rate_limited():
+    guard = RateGuard(clock=lambda: 1000.0)
+    guard.rules["fetch"] = [(2, 10, 0)]  # budget(2) == 1: room for only 1 fetch batch
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.method == "POST":
+            return httpx.Response(
+                200,
+                headers=SEARCH_HEADERS,
+                json={"id": "QP1", "total": 50, "result": [f"id{i}" for i in range(20)]},
+            )
+        n = len(request.url.path.rsplit("/", 1)[1].split(","))
+        return httpx.Response(
+            200,
+            headers={"x-rate-limit-ip": "2:10:0", "x-rate-limit-ip-state": "1:10:0"},
+            json={"result": [listing(2) for _ in range(n)]},
+        )
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await trade_price.fetch_trade_listings(
+                {"category": "ring"}, max_listings=20, max_wait_s=0.0, client=client, guard=guard, data=DATA
+            )
+
+    out = asyncio.run(run())
+    assert [c.method for c in calls] == ["POST", "GET"]
+    assert out["ok"] is True
+    assert len(out["listings"]) == 10
+    assert out["partial"] is True

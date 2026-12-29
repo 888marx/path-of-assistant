@@ -10,6 +10,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import {
+  ArrowLeftRight,
   BookOpen,
   BookmarkCheck,
   Check,
@@ -18,6 +19,7 @@ import {
   ClipboardPaste,
   Coins,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   FolderKanban,
@@ -34,6 +36,7 @@ import {
   PanelLeft,
   Plus,
   RefreshCw,
+  RotateCw,
   Send,
   Settings,
   Shield,
@@ -51,6 +54,7 @@ import {
   MobalyticsBuild,
   ModelMode,
   ParsedPoEItem,
+  RankedLiveListing,
   SessionSummary,
   SourceCitation,
   OverlayComparisonResult,
@@ -87,13 +91,23 @@ import GoogleSignIn from "./GoogleSignIn";
 import ChatToolbar from "./ChatToolbar";
 import ItemPasteModal from "./ItemPasteModal";
 import SettingsModal from "./SettingsModal";
-import { checkForUpdates, registerAutoUpdateOnClose } from "@/lib/settings";
+import TacticalSidebar from "./TacticalSidebar";
+import {
+  GITHUB_REPO_URL,
+  UpdateStatus,
+  checkForUpdates,
+  registerAutoUpdateOnClose,
+  restartApp,
+  runAppUpdate,
+  waitForServerRestart,
+} from "@/lib/settings";
 import MarkdownRenderer from "./MarkdownRenderer";
 import { DRAG_MIME } from "./MobalyticsPanel";
 import PassiveRespecPanel, { PassivePlanDetails, PassivePlanSummary } from "./PassiveRespecPanel";
 import PassiveTreeCanvas from "./PassiveTreeCanvas";
 import CraftingPanel from "./CraftingPanel";
 import CurrencyPanel from "./CurrencyPanel";
+import GearComparePanel from "./GearComparePanel";
 import {
   DEFAULT_CURRENCY_SHORTCUT,
   SHORTCUT_UPDATED_EVENT,
@@ -151,7 +165,7 @@ function isBuildSource(text: string): boolean {
   );
 }
 
-type WorkspaceTab = "equipment" | "skills" | "tree" | "craft" | "currency";
+type WorkspaceTab = "equipment" | "skills" | "tree" | "craft" | "compare" | "currency";
 type ViewMode = "split" | "chat" | "build";
 
 const EMPTY_MEMORY: CharacterMemory = {
@@ -485,23 +499,25 @@ function formatPastedItemStatBadge(parsed?: ParsedPoEItem): string | null {
   return null;
 }
 
-const MIN_CHAT_WIDTH = 380;
+const MIN_CHAT_WIDTH = 340;
 const DEFAULT_CHAT_WIDTH = 430;
-const ABSOLUTE_MAX_CHAT_WIDTH = 620;
-const MIN_BUILD_STAGE_WIDTH = 560;
+const MIN_BUILD_STAGE_WIDTH = 520;
 const SIDEBAR_WIDTH = 240;
 const RESIZE_HANDLE_WIDTH = 6;
 
-const ICON_RAIL_WIDTH = 52;
+const EXPANDED_NAV_WIDTH = 218;
+const COLLAPSED_NAV_WIDTH = 54;
 
-function computeMaxChatWidth(sidebarOpen: boolean): number {
+function computeMaxChatWidth(sidebarOpen: boolean, navCollapsed: boolean): number {
   if (typeof window === "undefined") return 560;
+  const navWidth = navCollapsed ? COLLAPSED_NAV_WIDTH : EXPANDED_NAV_WIDTH;
   const available =
-    window.innerWidth - ICON_RAIL_WIDTH - (sidebarOpen ? SIDEBAR_WIDTH : 0) - RESIZE_HANDLE_WIDTH;
+    window.innerWidth - navWidth - (sidebarOpen ? SIDEBAR_WIDTH : 0) - RESIZE_HANDLE_WIDTH;
+  const maxAllowed = Math.max(620, Math.round(window.innerWidth * 0.42));
   const byRemainingStage = available - MIN_BUILD_STAGE_WIDTH;
   return Math.max(
     MIN_CHAT_WIDTH,
-    Math.min(ABSOLUTE_MAX_CHAT_WIDTH, byRemainingStage)
+    Math.min(maxAllowed, byRemainingStage)
   );
 }
 
@@ -546,7 +562,35 @@ export default function ChatInterface() {
   const [overlayStatus, setOverlayStatus] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsAtUsage, setSettingsAtUsage] = useState(false);
-  const [updateBadge, setUpdateBadge] = useState<"update" | "restart" | null>(null);
+  const [navCollapsed, setNavCollapsed] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem("poa_nav_collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const toggleNavCollapsed = useCallback(() => {
+    setNavCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("poa_nav_collapsed", String(next));
+      } catch {
+        // localStorage blocked
+      }
+      return next;
+    });
+  }, []);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
+    state: "idle",
+    current: null,
+    latest: null,
+    release_url: `${GITHUB_REPO_URL}/releases`,
+    message: null,
+  });
+  const [updatingUpdate, setUpdatingUpdate] = useState(false);
+  const [restartingUpdate, setRestartingUpdate] = useState(false);
+  const [updateActionError, setUpdateActionError] = useState<string | null>(null);
 
   useEffect(() => {
     return registerAutoUpdateOnClose();
@@ -556,14 +600,62 @@ export default function ChatInterface() {
     let cancelled = false;
     checkForUpdates().then((status) => {
       if (cancelled) return;
-      if (status.state === "update_available") setUpdateBadge("update");
-      else if (status.state === "restart_pending") setUpdateBadge("restart");
-      else setUpdateBadge(null);
+      setUpdateStatus(status);
     });
     return () => {
       cancelled = true;
     };
   }, [settingsOpen]);
+
+  const handleCheckUpdates = useCallback(async () => {
+    if (updateStatus.state === "checking" || updatingUpdate || restartingUpdate) return;
+    setUpdateActionError(null);
+    setUpdateStatus((prev) => ({ ...prev, state: "checking", message: null }));
+    setUpdateStatus(await checkForUpdates(true));
+  }, [updateStatus.state, updatingUpdate, restartingUpdate]);
+
+  const handleRunUpdate = useCallback(async () => {
+    if (updatingUpdate || restartingUpdate) return;
+    setUpdatingUpdate(true);
+    setUpdateActionError(null);
+    try {
+      const result = await runAppUpdate();
+      if (result.status === "updated" || result.status === "up_to_date") {
+        setUpdateStatus((prev) => ({
+          ...prev,
+          state: result.restart_required ? "restart_pending" : "up_to_date",
+          latest: result.version,
+          release_url: result.release_url,
+          can_restart: result.can_restart,
+          message: null,
+        }));
+      } else {
+        setUpdateActionError(result.message || "Update did not complete.");
+      }
+    } catch (err) {
+      setUpdateActionError(errorText("err.update", err));
+    } finally {
+      setUpdatingUpdate(false);
+    }
+  }, [updatingUpdate, restartingUpdate]);
+
+  const handleRestartForUpdate = useCallback(async () => {
+    if (restartingUpdate || updatingUpdate) return;
+    setRestartingUpdate(true);
+    setUpdateActionError(null);
+    try {
+      const { target_version } = await restartApp();
+      const ready = await waitForServerRestart(updateStatus.current, target_version);
+      if (ready) {
+        window.location.reload();
+        return;
+      }
+      throw new Error(t("settings.restart_timeout"));
+    } catch (err) {
+      setRestartingUpdate(false);
+      setUpdateActionError(errorText("err.restart", err));
+    }
+  }, [restartingUpdate, updatingUpdate, updateStatus.current, t]);
   const [clientLog, setClientLog] = useState<ClientLogState | null>(null);
   const [showLocalChanges, setShowLocalChanges] = useState(false);
   const [loadedBuild, setLoadedBuild] = useState<MobalyticsBuild | null>(null);
@@ -571,6 +663,11 @@ export default function ChatInterface() {
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("equipment");
   const [currencyShortcut, setCurrencyShortcut] = useState<string>(DEFAULT_CURRENCY_SHORTCUT);
   const [currencyFocusTick, setCurrencyFocusTick] = useState(0);
+  const [compareSeed, setCompareSeed] = useState<{
+    slot: string;
+    listings: RankedLiveListing[];
+    selectedId?: string;
+  } | null>(null);
   const [loadedLayout, setLoadedLayout] = useState<{ key: string; data: TreeLayoutData } | null>(null);
   const [hoveredPassive, setHoveredPassive] = useState<PassiveNodeHighlight | null>(null);
   const passiveRespec = usePassiveRespec(activeSessionId);
@@ -633,22 +730,22 @@ export default function ChatInterface() {
     return Array.from(map.values());
   }, [sessions]);
 
-  // Auto-clamp chat width when window resizes or sidebar toggles
+  // Auto-clamp chat width when window resizes, sidebar toggles, or nav collapses
   useEffect(() => {
     const clampWidth = () => {
-      const maxW = computeMaxChatWidth(sidebarOpen);
+      const maxW = computeMaxChatWidth(sidebarOpen, navCollapsed);
       setChatWidth((prev) => Math.min(maxW, Math.max(MIN_CHAT_WIDTH, prev)));
     };
     clampWidth();
     window.addEventListener("resize", clampWidth);
     return () => window.removeEventListener("resize", clampWidth);
-  }, [sidebarOpen]);
+  }, [sidebarOpen, navCollapsed]);
 
   // Drag-resize handler for right chat panel
   useEffect(() => {
     if (!isResizing) return;
     const onMouseMove = (e: MouseEvent) => {
-      const maxW = computeMaxChatWidth(sidebarOpen);
+      const maxW = computeMaxChatWidth(sidebarOpen, navCollapsed);
       const nextW = Math.min(maxW, Math.max(MIN_CHAT_WIDTH, window.innerWidth - e.clientX));
       setChatWidth(nextW);
     };
@@ -663,7 +760,7 @@ export default function ChatInterface() {
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [isResizing, sidebarOpen]);
+  }, [isResizing, sidebarOpen, navCollapsed]);
 
   useEffect(() => {
     (async () => {
@@ -1759,14 +1856,6 @@ export default function ChatInterface() {
 
   const activePassiveHighlight = hoveredPassive ?? pinnedPassive;
 
-  const selectViewMode = useCallback((mode: ViewMode) => {
-    setViewMode(mode);
-    setChatFullscreen(false);
-    if (mode === "split" && typeof window !== "undefined" && window.innerWidth < 1360) {
-      setSidebarOpen(false);
-    }
-  }, []);
-
   const openWorkspaceTab = useCallback((tab: WorkspaceTab) => {
     setWorkspaceTab(tab);
     setChatFullscreen(false);
@@ -1804,13 +1893,6 @@ export default function ChatInterface() {
     loadedBuild?.pob_stats?.defence?.ehp != null && loadedBuild.pob_stats.defence.ehp > 0
       ? Math.round(loadedBuild.pob_stats.defence.ehp).toLocaleString()
       : null;
-
-  const railBtn = (active: boolean) =>
-    `relative flex h-9 w-9 items-center justify-center rounded-md transition ${
-      active
-        ? "bg-[#1c1c24] text-[#a78bfa]"
-        : "text-[#8e8d94] hover:bg-[#16161d] hover:text-[#eae8e3]"
-    }`;
 
   const handleCharacterImported = useCallback(
     async (imported: MobalyticsBuild) => {
@@ -1855,101 +1937,35 @@ export default function ChatInterface() {
 
   return (
     <div className="vaal-bg flex h-screen overflow-hidden bg-[#0a0a0c] text-[#eae8e3]">
-      {/* 52px Obsidian Left Icon Rail */}
+      {/* Tactical Sidebar Workstation (Concept C) */}
       {!chatFullscreen && (
-        <nav className="flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-[#22222a] bg-[#0c0c10] py-2.5">
-          <div className="flex flex-col items-center gap-1.5">
-            <img
-              src="/logo.png"
-              alt="Path of Assistant"
-              className="mb-2 h-7 w-7 rounded-md border border-[#2a2a35] object-cover"
-            />
-            <button
-              type="button"
-              onClick={() => setSidebarOpen((v) => !v)}
-              className={railBtn(sidebarOpen)}
-              title={t("nav.toggle_sidebar")}
-            >
-              {sidebarOpen && (
-                <span className="absolute -left-[6px] h-4 w-[2px] rounded-r bg-[#a78bfa]" />
-              )}
-              <MessageSquare className="h-4 w-4" />
-            </button>
-            <div className="my-1 h-px w-6 bg-[#22222a]" />
-            {(
-              [
-                { tab: "equipment" as WorkspaceTab, icon: Shield, label: t("nav.equipment") },
-                { tab: "skills" as WorkspaceTab, icon: Swords, label: t("nav.skills") },
-                { tab: "tree" as WorkspaceTab, icon: Network, label: t("nav.passive_tree") },
-                { tab: "craft" as WorkspaceTab, icon: Hammer, label: "Craft" },
-                {
-                  tab: "currency" as WorkspaceTab,
-                  icon: Coins,
-                  label: currencyShortcut ? `Currency (${currencyShortcut})` : "Currency",
-                },
-              ] as const
-            ).map(({ tab, icon: Icon, label }) => {
-              const active = viewMode !== "chat" && workspaceTab === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => openWorkspaceTab(tab)}
-                  className={railBtn(active)}
-                  title={label}
-                >
-                  {active && (
-                    <span className="absolute -left-[6px] h-4 w-[2px] rounded-r bg-[#a78bfa]" />
-                  )}
-                  <Icon className="h-4 w-4" />
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-col items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleLaunchOverlay}
-              disabled={overlayLaunching}
-              className={railBtn(false)}
-              title={overlayStatus || t("nav.overlay_tip")}
-            >
-              {overlayLaunching ? (
-                <Loader2 className="h-4 w-4 animate-spin text-[#a78bfa]" />
-              ) : (
-                <Layers className="h-4 w-4" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMemoryModalOpen(true)}
-              className={railBtn(false)}
-              title={memSummary ? t("memory.tip", { text: memSummary }) : t("nav.build_memory")}
-              aria-label={t("nav.build_memory")}
-            >
-              <BookmarkCheck className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className={railBtn(false)}
-              title={
-                updateBadge === "update"
-                  ? t("nav.update_available_tip")
-                  : updateBadge === "restart"
-                  ? t("nav.update_restart_tip")
-                  : t("nav.settings_tip")
-              }
-              aria-label={t("nav.settings")}
-            >
-              <Settings className="h-4 w-4" />
-              {updateBadge && (
-                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#a78bfa]" />
-              )}
-            </button>
-          </div>
-        </nav>
+        <TacticalSidebar
+          collapsed={navCollapsed}
+          onToggleCollapse={toggleNavCollapsed}
+          activeTab={workspaceTab}
+          viewMode={viewMode}
+          onSelectTab={openWorkspaceTab}
+          equipmentCount={activeVariant ? activeVariant.items.length + (activeVariant.swap_items?.length ?? 0) : 0}
+          skillsCount={activeVariant ? activeVariant.skills.length : 0}
+          currencyShortcut={currencyShortcut}
+          sessionsOpen={sidebarOpen}
+          onToggleSessions={() => setSidebarOpen((v) => !v)}
+          overlayLaunching={overlayLaunching}
+          overlayStatus={overlayStatus}
+          onLaunchOverlay={handleLaunchOverlay}
+          memSummary={memSummary}
+          onOpenMemory={() => setMemoryModalOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          characterTitle={shownTitle(loadedBuild?.title || activeEnvTitle, t)}
+          loadedBuild={loadedBuild}
+          updateStatus={updateStatus}
+          updating={updatingUpdate}
+          restarting={restartingUpdate}
+          updateError={updateActionError}
+          onCheckUpdate={() => void handleCheckUpdates()}
+          onRunUpdate={() => void handleRunUpdate()}
+          onRestartApp={() => void handleRestartForUpdate()}
+        />
       )}
 
       {/* Collapsible Sessions Drawer */}
@@ -2082,11 +2098,13 @@ export default function ChatInterface() {
       {/* Right Main Column: Single 44px Header + Workspace Split Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {!chatFullscreen && (
-          <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 border-b border-[#22222a] bg-[#0c0c10] px-3.5">
+          <header className="flex min-h-[2.85rem] shrink-0 items-center justify-between gap-3 border-b border-[#22222a] bg-[#0c0c10] px-3.5 py-1">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <span className="shrink-0 text-sm font-semibold tracking-tight text-[#f5f3ee]">
-                Path of Assistant
-              </span>
+              {navCollapsed && (
+                <span className="shrink-0 text-sm font-semibold tracking-tight text-[#f5f3ee]">
+                  Path of Assistant
+                </span>
+              )}
               <div className="hidden min-w-0 md:block">
                 <CharacterSwitcher
                   activeLabel={shownTitle(loadedBuild?.title || activeEnvTitle, t)}
@@ -2105,32 +2123,39 @@ export default function ChatInterface() {
               <div className="hidden xl:flex">{zoneChip}</div>
             </div>
 
-            {/* Segmented Split | Chat | Build Switcher */}
-            <div className="flex shrink-0 items-center rounded-md border border-[#22222a] bg-[#111116] p-0.5 text-[11px] font-medium">
-              {(
-                [
-                  { id: "split" as ViewMode, label: "Split" },
-                  { id: "chat" as ViewMode, label: "Chat" },
-                  { id: "build" as ViewMode, label: "Build" },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => selectViewMode(m.id)}
-                  className={`rounded px-2.5 py-1 transition ${
-                    viewMode === m.id
-                      ? "bg-[#1f1f28] text-[#a78bfa] shadow-sm"
-                      : "text-[#8e8d94] hover:text-[#eae8e3]"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
             {/* Compact Right Actions */}
             <div className="flex shrink-0 items-center gap-1.5">
+              {navCollapsed && updateStatus.state === "update_available" && (
+                <button
+                  type="button"
+                  onClick={() => void handleRunUpdate()}
+                  disabled={updatingUpdate}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#34d399]/60 bg-[#0d1f18] px-2.5 py-1 text-[11px] font-semibold text-[#6ee7b7] transition hover:bg-[#132e23] disabled:opacity-60"
+                  title="Download and install update"
+                >
+                  {updatingUpdate ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  <span>{updatingUpdate ? "Updating…" : `Update v${updateStatus.latest ?? ""}`}</span>
+                </button>
+              )}
+              {navCollapsed && updateStatus.state === "restart_pending" && (
+                <button
+                  type="button"
+                  onClick={() => (updateStatus.can_restart ? void handleRestartForUpdate() : setSettingsOpen(true))}
+                  disabled={restartingUpdate}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#a78bfa]/70 bg-[#1a1329] px-2.5 py-1 text-[11px] font-semibold text-[#e9d5ff] transition hover:bg-[#251b38] disabled:opacity-60"
+                >
+                  {restartingUpdate ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RotateCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>{restartingUpdate ? "Restarting…" : `Restart v${updateStatus.latest ?? ""}`}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setImportPopoverOpen((v) => !v)}
@@ -2181,29 +2206,18 @@ export default function ChatInterface() {
                 </button>
               )}
 
-              {activeSessionId && (
-                <button
-                  type="button"
-                  onClick={handleDeleteActiveChat}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition ${
-                    confirmDeleteChat
-                      ? "border-rose-500/70 bg-rose-950/60 font-medium text-rose-200"
-                      : "border-[#22222a] bg-[#141418] text-[#9c9ba4] hover:border-rose-500/50 hover:text-rose-300"
-                  }`}
-                  title={confirmDeleteChat ? "Click again to delete this chat" : t("nav.delete_session")}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {confirmDeleteChat && <span>Delete?</span>}
-                </button>
-              )}
-
               <button
                 type="button"
-                onClick={() => setChatFullscreen(true)}
-                className="inline-flex items-center justify-center rounded-md border border-[#22222a] bg-[#141418] p-1.5 text-[#9c9ba4] transition hover:border-[#a78bfa]/60 hover:text-[#a78bfa]"
-                title="Full screen assistant"
+                onClick={() => setViewMode((prev) => (prev === "build" ? "split" : "build"))}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                  viewMode === "build"
+                    ? "border-[#22222a] bg-[#141418] text-[#d0cfd6] hover:border-[#a78bfa]/60 hover:text-[#c4b5fd]"
+                    : "border-[#4c3575] bg-[#1a1526] text-[#c4b5fd] hover:border-[#a78bfa]"
+                }`}
+                title={viewMode === "build" ? "Show AI Assistant" : "Hide AI Assistant"}
               >
-                <Maximize2 className="h-3.5 w-3.5" />
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{viewMode === "build" ? "Show AI" : "Hide AI"}</span>
               </button>
             </div>
           </header>
@@ -2257,81 +2271,46 @@ export default function ChatInterface() {
           {/* Build Pane (Split or Full Build mode) */}
           {!chatFullscreen && (viewMode === "split" || viewMode === "build") && (
             <div className="flex min-w-0 flex-1 flex-col bg-[#0a0a0c]">
-              {/* Clean Build Sub-Tabs */}
-              <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-[#22222a] bg-[#0c0c10] px-4 py-1.5 [scrollbar-width:none]">
-                <div className="flex shrink-0 flex-nowrap items-center gap-1 whitespace-nowrap">
-                  {(
-                    [
-                      {
-                        tab: "equipment" as WorkspaceTab,
-                        icon: Shield,
-                        label: `${t("nav.equipment")}${activeVariant ? ` (${activeVariant.items.length + (activeVariant.swap_items?.length ?? 0)})` : ""}`,
-                      },
-                      {
-                        tab: "skills" as WorkspaceTab,
-                        icon: Swords,
-                        label: `${t("nav.skills")}${activeVariant ? ` (${activeVariant.skills.length})` : ""}`,
-                      },
-                      { tab: "tree" as WorkspaceTab, icon: Network, label: t("nav.passive_tree") },
-                      { tab: "craft" as WorkspaceTab, icon: Hammer, label: "Craft" },
-                      {
-                        tab: "currency" as WorkspaceTab,
-                        icon: Coins,
-                        label: currencyShortcut ? `Currency · ${currencyShortcut}` : "Currency",
-                      },
-                    ] as const
-                  ).map(({ tab, icon: Icon, label }) => (
-                    <button
-                      key={tab}
-                      onClick={() => setWorkspaceTab(tab)}
-                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                        workspaceTab === tab
-                          ? "border border-[#a78bfa]/40 bg-[#1b1629] text-[#a78bfa]"
-                          : "border border-transparent text-[#8e8d94] hover:text-[#eae8e3]"
-                      }`}
+              {/* Conditional Variants / Guide URL Bar (Tabs live in TacticalSidebar) */}
+              {loadedBuild && (loadedBuild.variants.length > 1 || loadedBuild.url.startsWith("http")) && (
+                <div className="flex shrink-0 flex-nowrap items-center justify-end gap-2 overflow-x-auto border-b border-[#22222a] bg-[#0c0c10] px-4 py-1.5 [scrollbar-width:none]">
+                  {loadedBuild.variants.length > 1 && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      {loadedBuild.variants.map((v, idx) => (
+                        <button
+                          key={v.id}
+                          onClick={() => setActiveVariantIdx(idx)}
+                          className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] transition ${
+                            idx === activeVariantIdx
+                              ? "border-[#a78bfa]/50 bg-[#1b1629] font-medium text-[#a78bfa]"
+                              : "border-[#22222a] bg-[#141418] text-[#8e8d94] hover:text-[#eae8e3]"
+                          }`}
+                        >
+                          {v.title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {loadedBuild.url.startsWith("http") && (
+                    <a
+                      href={loadedBuild.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#22222a] bg-[#141418] px-2 py-1 text-[11px] text-[#a78bfa] hover:border-[#a78bfa]/60"
                     >
-                      <Icon className="h-3.5 w-3.5" />
-                      {label}
-                    </button>
-                  ))}
+                      <span className="max-w-[200px] truncate">{loadedBuild.title}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  )}
                 </div>
-
-                {loadedBuild && (loadedBuild.variants.length > 1 || loadedBuild.url.startsWith("http")) && (
-                  <div className="flex shrink-0 flex-nowrap items-center gap-2">
-                    {loadedBuild.variants.length > 1 && (
-                      <div className="flex shrink-0 items-center gap-1">
-                        {loadedBuild.variants.map((v, idx) => (
-                          <button
-                            key={v.id}
-                            onClick={() => setActiveVariantIdx(idx)}
-                            className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] transition ${
-                              idx === activeVariantIdx
-                                ? "border-[#a78bfa]/50 bg-[#1b1629] font-medium text-[#a78bfa]"
-                                : "border-[#22222a] bg-[#141418] text-[#8e8d94] hover:text-[#eae8e3]"
-                            }`}
-                          >
-                            {v.title}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {loadedBuild.url.startsWith("http") && (
-                      <a
-                        href={loadedBuild.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#22222a] bg-[#141418] px-2 py-1 text-[11px] text-[#a78bfa] hover:border-[#a78bfa]/60"
-                      >
-                        <span className="max-w-[140px] truncate">{loadedBuild.title}</span>
-                        <ExternalLink className="h-3 w-3 shrink-0" />
-                      </a>
-                    )}
-                  </div>
-                )}
-              </div>
+              )}
 
               {/* Build Workspace Content */}
-              <div className="[container-type:inline-size] flex-1 overflow-y-auto px-4 py-4">
+              <div
+                className={`[container-type:inline-size] flex-1 p-3 ${
+                  workspaceTab === "tree" ? "overflow-hidden" : "overflow-y-auto"
+                }`}
+              >
             {workspaceTab === "currency" ? (
               <CurrencyPanel
                 focusSearchTick={currencyFocusTick}
@@ -2339,6 +2318,14 @@ export default function ChatInterface() {
                   setViewMode((prev) => (prev === "build" ? "split" : prev));
                   prefillInput(prompt);
                 }}
+              />
+            ) : workspaceTab === "compare" ? (
+              <GearComparePanel
+                sessionId={activeSessionId}
+                equippedItems={activeVariant?.items ?? []}
+                initialSlot={compareSeed?.slot}
+                initialListings={compareSeed?.listings}
+                initialSelectedId={compareSeed?.selectedId}
               />
             ) : workspaceTab === "craft" ? (
               <CraftingPanel
@@ -2393,7 +2380,7 @@ export default function ChatInterface() {
                 </button>
               </div>
             ) : (
-              <div className="mx-auto flex w-full max-w-[1600px] flex-col">
+              <div className="flex w-full flex-col">
                 {/* 3-Card PoE Character Summary Grid */}
                 {loadedBuild.pob_stats &&
                   (loadedBuild.pob_stats.offence ||
@@ -2472,44 +2459,83 @@ export default function ChatInterface() {
                           </div>
 
                           {/* Card 2: Defence */}
-                          <div className="rounded-lg border border-[#22222a] bg-[#141418] px-3 py-2">
-                            <div className="flex items-center justify-between gap-1 text-[10px] font-medium uppercase tracking-wider text-[#84838d]">
-                              <span>{ts("Defences")}</span>
-                              {loadedBuild.pob_stats.defence?.ehp != null &&
-                                loadedBuild.pob_stats.defence.ehp > 0 && (
-                                  <span className="shrink-0 font-mono text-[10px] normal-case tracking-normal text-[#8e8d98]" title={ts("Effective HP")}>
-                                    EHP <strong className="font-semibold text-[#eae8e3]">{Math.round(loadedBuild.pob_stats.defence.ehp).toLocaleString()}</strong>
-                                  </span>
-                                )}
-                            </div>
-                            <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-xs leading-tight">
-                              {loadedBuild.pob_stats.defence?.life != null && (
-                                <span title={ts("Life")}>
-                                  <span className="font-sans text-[9.5px] text-[#84838d]">{ts("Life")} </span>
-                                  <span className="font-semibold text-[#f08b8b]">
-                                    {Math.round(loadedBuild.pob_stats.defence.life).toLocaleString()}
-                                  </span>
-                                </span>
-                              )}
-                              {loadedBuild.pob_stats.defence?.energy_shield != null &&
-                                loadedBuild.pob_stats.defence.energy_shield > 0 && (
-                                  <span title={ts("Energy Shield")}>
-                                    <span className="font-sans text-[9.5px] text-[#84838d]">ES </span>
-                                    <span className="font-semibold text-[#8fc7f8]">
-                                      {Math.round(loadedBuild.pob_stats.defence.energy_shield).toLocaleString()}
+                          {(() => {
+                            const def = loadedBuild.pob_stats.defence;
+                            const raw = loadedBuild.pob_stats.raw;
+                            const evasionVal = def?.evasion ?? raw?.Evasion;
+                            const evadeChance = def?.evade_chance ?? raw?.EvadeChance;
+                            const deflectChance = def?.deflect_chance ?? raw?.DeflectChance;
+                            const deflectionRating = def?.deflection_rating ?? raw?.DeflectionRating;
+                            return (
+                              <div className="rounded-lg border border-[#22222a] bg-[#141418] px-3 py-2">
+                                <div className="flex items-center justify-between gap-1 text-[10px] font-medium uppercase tracking-wider text-[#84838d]">
+                                  <span>{ts("Defences")}</span>
+                                  {def?.ehp != null && def.ehp > 0 && (
+                                    <span className="shrink-0 font-mono text-[10px] normal-case tracking-normal text-[#8e8d98]" title={ts("Effective HP")}>
+                                      EHP <strong className="font-semibold text-[#eae8e3]">{Math.round(def.ehp).toLocaleString()}</strong>
                                     </span>
-                                  </span>
-                                )}
-                              {(loadedBuild.pob_stats.defence?.runic_ward ?? 0) > 0 && (
-                                <span title={ts("Runic Ward")}>
-                                  <span className="font-sans text-[9.5px] text-[#84838d]">{ts("Runic Ward")} </span>
-                                  <span className="font-semibold text-[#7fd6c2]">
-                                    {Math.round(loadedBuild.pob_stats.defence?.runic_ward ?? 0).toLocaleString()}
-                                  </span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                                  )}
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-xs leading-tight">
+                                  {def?.life != null && (
+                                    <span title={ts("Life")}>
+                                      <span className="font-sans text-[9.5px] text-[#84838d]">{ts("Life")} </span>
+                                      <span className="font-semibold text-[#f08b8b]">
+                                        {Math.round(def.life).toLocaleString()}
+                                      </span>
+                                    </span>
+                                  )}
+                                  {def?.energy_shield != null && def.energy_shield > 0 && (
+                                    <span title={ts("Energy Shield")}>
+                                      <span className="font-sans text-[9.5px] text-[#84838d]">ES </span>
+                                      <span className="font-semibold text-[#8fc7f8]">
+                                        {Math.round(def.energy_shield).toLocaleString()}
+                                      </span>
+                                    </span>
+                                  )}
+                                  {(def?.runic_ward ?? 0) > 0 && (
+                                    <span title={ts("Runic Ward")}>
+                                      <span className="font-sans text-[9.5px] text-[#84838d]">{ts("Runic Ward")} </span>
+                                      <span className="font-semibold text-[#7fd6c2]">
+                                        {Math.round(def?.runic_ward ?? 0).toLocaleString()}
+                                      </span>
+                                    </span>
+                                  )}
+                                  {evasionVal != null && evasionVal > 0 && (
+                                    <span
+                                      title={
+                                        evadeChance != null && evadeChance > 0
+                                          ? `${ts("Evasion")}: ${Math.round(evasionVal).toLocaleString()} (${Math.round(evadeChance)}% evade chance)`
+                                          : ts("Evasion")
+                                      }
+                                    >
+                                      <span className="font-sans text-[9.5px] text-[#84838d]">Eva </span>
+                                      <span className="font-semibold text-[#6ee7b7]">
+                                        {Math.round(evasionVal).toLocaleString()}
+                                      </span>
+                                      {evadeChance != null && evadeChance > 0 && (
+                                        <span className="text-[10px] text-[#8e8d98]"> ({Math.round(evadeChance)}%)</span>
+                                      )}
+                                    </span>
+                                  )}
+                                  {deflectChance != null && (
+                                    <span
+                                      title={
+                                        deflectionRating != null
+                                          ? `Deflection Rate (Deflection Rating: ${Math.round(deflectionRating).toLocaleString()})`
+                                          : "Deflection Rate"
+                                      }
+                                    >
+                                      <span className="font-sans text-[9.5px] text-[#84838d]">Deflect </span>
+                                      <span className="font-semibold text-[#c4b5fd]">
+                                        {Math.round(deflectChance)}%
+                                      </span>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
 
                           {/* Card 3: Resistances */}
                           <div className="rounded-lg border border-[#22222a] bg-[#141418] px-3 py-2">
@@ -2636,6 +2662,10 @@ export default function ChatInterface() {
                     sessionId={activeSessionId}
                     variantIdx={activeVariantIdx}
                     onSelectElement={attachElement}
+                    onCompareListing={(slot, listing, all) => {
+                      setCompareSeed({ slot, listings: all, selectedId: listing.id });
+                      setWorkspaceTab("compare");
+                    }}
                   />
                 ) : (
                   <SkillsGrid
@@ -2674,9 +2704,9 @@ export default function ChatInterface() {
                 !chatFullscreen && viewMode === "split" ? "shrink-0" : "min-w-0 flex-1 w-full"
               } ${isDragOver ? "ring-2 ring-inset ring-[#a78bfa]/60 bg-[#0e0e13]" : ""}`}
             >
-              {/* Minimal Chat Header (only needed in Full Screen or Split pane label) */}
-              {chatFullscreen && (
-                <div className="flex h-[42px] shrink-0 items-center justify-between border-b border-[#22222a] bg-[#0c0c10] px-4">
+              {/* Minimal Chat Header (Full Screen or Side Pane) */}
+              {chatFullscreen ? (
+                <div className="flex min-h-[2.75rem] shrink-0 items-center justify-between border-b border-[#22222a] bg-[#0c0c10] px-4 py-1">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <img
                       src="/logo.png"
@@ -2715,6 +2745,46 @@ export default function ChatInterface() {
                     </button>
                   </div>
                 </div>
+              ) : (
+                <div className="flex min-h-[2.4rem] shrink-0 items-center justify-between border-b border-[#22222a] bg-[#0c0c10] px-3 py-1">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#a78bfa]" />
+                    <span className="truncate text-xs font-semibold text-[#c4b5fd]">AI Assistant</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {activeSessionId && (
+                      <button
+                        type="button"
+                        onClick={handleDeleteActiveChat}
+                        className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-1 text-[11px] transition ${
+                          confirmDeleteChat
+                            ? "border-rose-500/70 bg-rose-950/60 font-medium text-rose-200"
+                            : "border-transparent text-[#9c9ba4] hover:border-rose-500/50 hover:bg-[#1a1526] hover:text-rose-300"
+                        }`}
+                        title={confirmDeleteChat ? "Click again to delete this chat" : t("nav.delete_session")}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {confirmDeleteChat && <span>Delete?</span>}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setChatFullscreen(true)}
+                      className="inline-flex items-center justify-center rounded-md p-1 text-[#9c9ba4] transition hover:bg-[#1a1526] hover:text-[#a78bfa]"
+                      title="Full screen assistant"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("build")}
+                      className="inline-flex items-center justify-center rounded-md p-1 text-[#9c9ba4] transition hover:bg-[#1a1526] hover:text-[#eae8e3]"
+                      title="Hide AI Assistant"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               )}
 
               {/* Message List */}
@@ -2724,7 +2794,7 @@ export default function ChatInterface() {
                 onWheel={handleMessagesWheel}
                 className="flex-1 overflow-y-auto px-4 py-5"
               >
-                <div className={`${chatFullscreen ? "mx-auto max-w-4xl" : viewMode === "chat" ? "mx-auto max-w-3xl" : ""} space-y-5`}>
+                <div className={`${chatFullscreen ? "mx-auto max-w-6xl" : viewMode === "chat" ? "mx-auto max-w-3xl" : ""} space-y-5`}>
             {visibleCount < messages.length && (
               <div className="pb-2 text-center text-xs text-[#766b63]">
                 {t("chat.loading_older")}
@@ -2955,7 +3025,7 @@ export default function ChatInterface() {
 
         {/* Composer */}
         <div className="p-3.5 pt-1">
-          <div className={chatFullscreen ? "mx-auto max-w-4xl" : viewMode === "chat" ? "mx-auto max-w-3xl" : ""}>
+          <div className={chatFullscreen ? "mx-auto max-w-6xl" : viewMode === "chat" ? "mx-auto max-w-3xl" : ""}>
             <ChatToolbar
               hasBuild={Boolean(loadedBuild)}
               localChanges={loadedBuild?.local_changes?.length ?? 0}

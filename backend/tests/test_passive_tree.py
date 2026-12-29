@@ -355,3 +355,71 @@ def test_a_stat_with_bullets_in_the_game_text_is_translated():
     stat = next(s for s in get_passive_tree().nodes["9609"]["stats"] if "First Trap" in s)
     assert "•" not in stat
     assert "덫" in load_passive_table("ko").localize_stat(stat)
+
+
+def test_passive_tree_layout_includes_class_ascendancies_without_cross_edges():
+    import asyncio
+    from app.main import passive_tree_layout_endpoint
+
+    layout = asyncio.run(passive_tree_layout_endpoint("Ranger", "Deadeye"))
+    assert layout["active_class"] == "Ranger"
+    assert layout["active_ascendancy"] == "Deadeye"
+    assert any(c["name"] == "Ranger" and "Deadeye" in c["ascendancies"] for c in layout["classes"])
+
+    node_by_id = {n["id"]: n for n in layout["nodes"]}
+    asc_names = {n["asc"] for n in layout["nodes"] if n.get("asc")}
+    assert "Deadeye" in asc_names
+    assert "Pathfinder" in asc_names
+    assert "Stormweaver" in asc_names  # full official ascendancy rim
+
+    deadeye_types = {n["t"] for n in layout["nodes"] if n.get("asc") == "Deadeye"}
+    assert {"asc_start", "asc_notable", "asc_small"} <= deadeye_types
+
+    # Zero edges may cross between main tree and an ascendancy or between two ascendancies.
+    for edge in layout["edges"]:
+        a, b = edge[0], edge[1]
+        a_asc = node_by_id[a].get("asc") or ""
+        b_asc = node_by_id[b].get("asc") or ""
+        assert a_asc == b_asc, f"cross-tree edge found: {a} ({a_asc}) <-> {b} ({b_asc})"
+
+
+def test_pob_tree_assets_extracts_official_art_and_curved_arcs():
+    import asyncio
+    from PIL import Image
+    from app.main import passive_tree_layout_endpoint
+    from app.pob_tree_assets import (
+        ensure_effects_atlas,
+        ensure_skill_atlas,
+        get_bg_image_path,
+        get_frame_image_path,
+    )
+
+    bg_path = get_bg_image_path("BGTree")
+    if bg_path is None:
+        # PoB2 not installed in CI environments
+        return
+
+    assert bg_path.is_file()
+    with Image.open(bg_path) as im:
+        assert im.width > 0 and im.height > 0
+
+    asc_path = get_bg_image_path("ClassesDeadeye")
+    assert asc_path is not None and asc_path.is_file()
+
+    frame_path = get_frame_image_path("KeystoneFrameAllocated")
+    assert frame_path is not None and frame_path.is_file()
+
+    built = ensure_skill_atlas("active")
+    assert built is not None and built[0].is_file()
+    assert built[1]["count"] > 100
+
+    eff = ensure_effects_atlas()
+    assert eff is not None and eff[0].is_file()
+    assert eff[1]["count"] > 40
+
+    layout = asyncio.run(passive_tree_layout_endpoint("Ranger", "Deadeye"))
+    assert layout["art"]["available"] is True
+    assert len(layout["art"]["effects"]) > 400
+    curved = [e for e in layout["edges"] if len(e) == 7]
+    assert len(curved) > 100
+    assert any(n.get("ic") is not None for n in layout["nodes"])

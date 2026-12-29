@@ -261,8 +261,8 @@ export default function SkillsGrid({
 
       {guideSkills.length > 0 && <GuideSkills skills={guideSkills} locName={locName} />}
 
-      {/* 3-Column Skill & Support Gem Cards */}
-      <div className="[container-type:inline-size] grid grid-cols-1 gap-3 [@container(min-width:520px)]:grid-cols-2 [@container(min-width:920px)]:grid-cols-3 [@container(min-width:1280px)]:grid-cols-4">
+      {/* Dynamic Skill & Support Gem Cards */}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(255px,1fr))] gap-3">
         {skills.map((skill, idx) => {
           const el = makeSkillElement(skill);
           const lSkill = gemDetails[skill.name]?.localized_name || locName(skill.name);

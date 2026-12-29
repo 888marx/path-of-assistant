@@ -16,14 +16,28 @@ export function ratingColors(rating: string) {
   return COLORS[rating] ?? { backgroundColor: "#5a5a5a", color: "#f2f2f2" };
 }
 
-export const CARD_WIDTH = 360;
+export const CARD_WIDTH = 380;
 export const CARD_MARGIN = 8;
 
-/** Next to the equipment board when there is room, so no item is covered; else next to the item. */
+/** Next to the item, clamped inside the equipment board so it never overlaps an open AI side pane. */
 export function cardLeft(box: DOMRect, board?: DOMRect): number {
-  const fits = (r: DOMRect) => r.right + 12 + CARD_WIDTH <= window.innerWidth - CARD_MARGIN;
-  if (board && fits(board)) return board.right + 12;
-  return fits(box) ? box.right + 12 : Math.max(CARD_MARGIN, box.left - CARD_WIDTH - 12);
+  const gap = 12;
+  const useBoard = Boolean(board && board.width >= CARD_WIDTH + 2 * CARD_MARGIN);
+  const minLeft = useBoard ? Math.max(CARD_MARGIN, board!.left) : CARD_MARGIN;
+  const maxRight = useBoard
+    ? Math.min(window.innerWidth - CARD_MARGIN, board!.right)
+    : window.innerWidth - CARD_MARGIN;
+
+  if (box.right + gap + CARD_WIDTH <= maxRight) {
+    return Math.max(minLeft, box.right + gap);
+  }
+  if (box.left - gap - CARD_WIDTH >= minLeft) {
+    return box.left - gap - CARD_WIDTH;
+  }
+
+  const preferred =
+    maxRight - box.right >= box.left - minLeft ? box.right + gap : box.left - gap - CARD_WIDTH;
+  return Math.max(minLeft, Math.min(preferred, Math.max(minLeft, maxRight - CARD_WIDTH)));
 }
 
 /** An item's own mods and its rune mods, which older imports keep as "Rune: <name>" lines. */
@@ -116,17 +130,15 @@ interface ItemHoverCardProps {
   board?: DOMRect;
 }
 
-/** Stats of the hovered item and, once rated, why it got its rating. */
-export default function ItemHoverCard({ item, rating, box, board }: ItemHoverCardProps) {
+/** Reusable body: item stats, mods, rune sockets, and rating explanation/tiers/impact. */
+export function ItemTooltipBody({
+  item,
+  rating,
+}: {
+  item: MobalyticsItem;
+  rating?: ItemRating;
+}) {
   const { t, ts } = useI18n();
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [top, setTop] = useState(box.top);
-
-  useLayoutEffect(() => {
-    const height = ref.current?.offsetHeight ?? 0;
-    setTop(Math.max(CARD_MARGIN, Math.min(box.top, window.innerHeight - height - CARD_MARGIN)));
-  }, [item, rating, box]);
-
   const { own, runeMods, runes, totalSockets, emptySockets } = splitMods(item);
   // The rating lists these again, with their tier
   const rated = new Set(rating?.mods.flatMap((m) => m.lines));
@@ -146,6 +158,58 @@ export default function ItemHoverCard({ item, rating, box, board }: ItemHoverCar
     [item.stats, mods, runeMods, rating]
   );
   const { locName, locStat } = useLocalizedGameTexts(namesToLocalize, statsToLocalize);
+
+  return (
+    <div className="space-y-2.5 text-[12px] leading-relaxed">
+      {item.stats.length > 0 && <Lines lines={item.stats.map(locStat)} color="text-[#cfc3bc]" />}
+      {mods.length > 0 && <Lines lines={mods.map(locStat)} color="text-[#9ec4e6]" />}
+      {(totalSockets > 0 || runes.length > 0 || runeMods.length > 0) && (
+        <div className="space-y-1 border-t border-[#22222a] pt-2 text-[#c9a3e6]">
+          {runes.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              {runes.map((rune, i) => (
+                <span key={i} className="inline-flex items-center gap-1.5 font-medium" style={{ color: runeAccent(rune) }}>
+                  <RuneSocketPip rune={locName(rune)} accentOf={rune} filled size="xs" />
+                  <span>{locName(rune)}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {runeMods.length > 0 && <Lines lines={runeMods.map(locStat)} color="text-[#d6b7ef]" />}
+          {emptySockets > 0 && (
+            <div className="flex items-center gap-1.5 text-[11px] text-[#9b8a82]">
+              {Array.from({ length: emptySockets }).map((_, i) => (
+                <RuneSocketPip key={i} filled={false} size="xs" />
+              ))}
+              <span>
+                {emptySockets === 1
+                  ? t("item.empty_socket")
+                  : t("item.empty_sockets", { count: emptySockets })}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+      {rating && <RatingDetails item={rating} locStat={locStat} />}
+    </div>
+  );
+}
+
+/** Stats of the hovered item and, once rated, why it got its rating. */
+export default function ItemHoverCard({ item, rating, box, board }: ItemHoverCardProps) {
+  const { ts } = useI18n();
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [top, setTop] = useState(box.top);
+
+  useLayoutEffect(() => {
+    const height = ref.current?.offsetHeight ?? 0;
+    setTop(Math.max(CARD_MARGIN, Math.min(box.top, window.innerHeight - height - CARD_MARGIN)));
+  }, [item, rating, box]);
+
+  const { locName } = useLocalizedGameTexts(
+    useMemo(() => [item.name].filter(Boolean), [item.name]),
+    []
+  );
 
   return (
     <div
@@ -173,36 +237,7 @@ export default function ItemHoverCard({ item, rating, box, board }: ItemHoverCar
         )}
       </div>
 
-      {item.stats.length > 0 && <Lines lines={item.stats.map(locStat)} color="text-[#cfc3bc]" />}
-      {mods.length > 0 && <Lines lines={mods.map(locStat)} color="text-[#9ec4e6]" />}
-      {(totalSockets > 0 || runes.length > 0 || runeMods.length > 0) && (
-        <div className="space-y-1 border-t border-[#2c1d16] pt-2 text-[#c9a3e6]">
-          {runes.length > 0 && (
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              {runes.map((rune, i) => (
-                <span key={i} className="inline-flex items-center gap-1.5 font-medium" style={{ color: runeAccent(rune) }}>
-                  <RuneSocketPip rune={locName(rune)} accentOf={rune} filled size="xs" />
-                  <span>{locName(rune)}</span>
-                </span>
-              ))}
-            </div>
-          )}
-          {runeMods.length > 0 && <Lines lines={runeMods.map(locStat)} color="text-[#d6b7ef]" />}
-          {emptySockets > 0 && (
-            <div className="flex items-center gap-1.5 text-[11px] text-[#9b8a82]">
-              {Array.from({ length: emptySockets }).map((_, i) => (
-                <RuneSocketPip key={i} filled={false} size="xs" />
-              ))}
-              <span>
-                {emptySockets === 1
-                  ? t("item.empty_socket")
-                  : t("item.empty_sockets", { count: emptySockets })}
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-      {rating && <RatingDetails item={rating} locStat={locStat} />}
+      <ItemTooltipBody item={item} rating={rating} />
     </div>
   );
 }

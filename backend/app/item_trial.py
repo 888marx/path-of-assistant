@@ -15,7 +15,8 @@ from app.item_compare import _character_impact
 MAX_MODS = 30
 _CHANGES = {
     "Life": "life", "EnergyShield": "energy_shield", "Ward": "runic_ward", "Mana": "mana", "Spirit": "spirit", "Armour": "armour",
-    "Evasion": "evasion", "FireResistTotal": "fire_resistance", "ColdResistTotal": "cold_resistance",
+    "Evasion": "evasion", "EvadeChance": "evade_chance", "DeflectionRating": "deflection_rating", "DeflectChance": "deflect_chance",
+    "FireResistTotal": "fire_resistance", "ColdResistTotal": "cold_resistance",
     "LightningResistTotal": "lightning_resistance", "ChaosResistTotal": "chaos_resistance",
     "LifeRegen": "life_regen", "ManaRegen": "mana_regen", "MovementSpeedMod": "movement_speed",
     "Str": "strength", "Dex": "dexterity", "Int": "intelligence",

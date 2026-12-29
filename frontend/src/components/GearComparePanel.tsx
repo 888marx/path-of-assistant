@@ -16,6 +16,8 @@ import {
   Wand2,
 } from "lucide-react";
 import {
+  ComparePlan,
+  ComparePlanSlot,
   ItemRating,
   MobalyticsItem,
   RankedLiveListing,
@@ -56,18 +58,36 @@ const RATING_PRIORITY: Record<string, number> = {
   EXCELLENT: 4,
 };
 
-const BUDGET_WEIGHTS: Record<string, number> = {
-  mainHand: 0.45,
-  body: 0.14,
-  amulet: 0.12,
-  offHand: 0.08,
-  helmet: 0.06,
-  boots: 0.05,
-  gloves: 0.04,
-  rightRing: 0.03,
-  leftRing: 0.02,
-  belt: 0.01,
-};
+function detectGoalBadges(text: string): string[] {
+  const raw = text.trim().toLowerCase();
+  if (!raw) return [];
+  const norm = ` ${raw} `
+    .replace(/\bflection\b/g, "deflection")
+    .replace(/\bdeflect\b/g, "deflection")
+    .replace(/\bevade\b/g, "evasion")
+    .replace(/\barmor\b/g, "armour")
+    .replace(/ es /g, " energy shield ")
+    .replace(/\bdots?\b/g, "poison");
+  const badges: string[] = [];
+  if (norm.includes("evasion")) badges.push("Evasion");
+  if (norm.includes("deflection")) badges.push("Deflection");
+  if (norm.includes("energy shield")) badges.push("Energy Shield");
+  if (/\b(life|hp)\b/.test(norm)) badges.push("Life");
+  if (norm.includes("armour")) badges.push("Armour");
+  if (norm.includes("spirit")) badges.push("Spirit");
+  if (/movement speed|move speed|faster|zoom/.test(norm)) badges.push("Speed");
+  if (norm.includes("crit")) badges.push("Crit");
+  if (norm.includes("poison")) badges.push("Poison");
+  if (/keep res|cap res|capped|resist|ele res|chaos res/.test(norm)) badges.push("Keep Resists");
+  if (/maintain|keep|without losing|dont lose|don't lose/.test(norm) && /dps|damage|poison/.test(norm)) {
+    badges.push("Keep DPS");
+  }
+  const wantsDef = /tank|survive|ehp|defen|hardcore|no die|stop dying|evasion|deflection|energy shield|armour|block|more life|more hp/.test(norm);
+  const explicitOff = /\b(more dps|max dps|boss dps|more damage|higher dps|burst|kill speed)\b/.test(norm);
+  if (wantsDef && !explicitOff) badges.unshift("Defence");
+  else if (explicitOff) badges.unshift("Offence");
+  return badges;
+}
 
 const CURRENCY_LABEL: Record<"divine" | "exalted" | "chaos", string> = {
   divine: "div",
@@ -161,6 +181,8 @@ interface GearComparePanelProps {
   initialSlot?: string | null;
   initialListings?: RankedLiveListing[];
   initialSelectedId?: string | null;
+  aiPlan?: ComparePlan | null;
+  onClearAiPlan?: () => void;
 }
 
 export default function GearComparePanel({
@@ -169,6 +191,8 @@ export default function GearComparePanel({
   initialSlot,
   initialListings,
   initialSelectedId,
+  aiPlan,
+  onClearAiPlan,
 }: GearComparePanelProps) {
   const availableItems = useMemo(
     () => equippedItems.filter((it) => COMPARE_SLOTS.includes(it.slot)),
@@ -179,12 +203,13 @@ export default function GearComparePanel({
     if (initialSlot && COMPARE_SLOTS.includes(initialSlot)) return initialSlot;
     return availableItems[0]?.slot ?? "rightRing";
   });
-  const [focus, setFocus] = useState<"balanced" | "offense" | "defence">("balanced");
   const [totalBudget, setTotalBudget] = useState<number>(200);
   const [currency, setCurrency] = useState<"divine" | "exalted" | "chaos">("divine");
   const [scanDepth, setScanDepth] = useState<10 | 20 | 30 | 50>(20);
   const [showAllRanked, setShowAllRanked] = useState(false);
   const [goalContext, setGoalContext] = useState<string>("");
+  const [checkedSlots, setCheckedSlots] = useState<Record<string, boolean>>({});
+  const checkedInitRef = useRef<string | null>(null);
 
   // Virtual optimization toggles (ALL ON by default)
   const [assumeMaxQuality, setAssumeMaxQuality] = useState(true);
@@ -204,15 +229,40 @@ export default function GearComparePanel({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [partnerSlot, setPartnerSlot] = useState<string>("rightRing");
 
-  // Load saved build goal context per session
+  // Load saved build goal context per session (unless an AI plan overrides it below)
   useEffect(() => {
-    if (typeof window === "undefined" || !sessionId) return;
+    if (typeof window === "undefined" || !sessionId || aiPlan) return;
     try {
       setGoalContext(window.localStorage.getItem(`poa_compare_goal_${sessionId}`) ?? "");
     } catch {
       // localStorage blocked
     }
-  }, [sessionId]);
+  }, [sessionId, aiPlan]);
+
+  // Sync controls, active slot, and selected checkboxes whenever a new AI Upgrade Plan arrives
+  useEffect(() => {
+    if (!aiPlan) return;
+    setTotalBudget(Math.max(1, Math.round(aiPlan.total_budget || 10)));
+    setCurrency(aiPlan.currency || "divine");
+    if (aiPlan.goal_context) setGoalContext(aiPlan.goal_context);
+    const planSet = new Set(aiPlan.slots.map((s) => s.paperdoll_slot));
+    if (planSet.size > 0) {
+      const next: Record<string, boolean> = {};
+      for (const s of COMPARE_SLOTS) next[s] = planSet.has(s);
+      setCheckedSlots(next);
+      checkedInitRef.current = "ai-plan";
+      const first = aiPlan.slots.find((s) => COMPARE_SLOTS.includes(s.paperdoll_slot));
+      if (first) setSlot(first.paperdoll_slot);
+    }
+  }, [aiPlan]);
+
+  const aiPlanBySlot = useMemo(() => {
+    const map: Record<string, ComparePlanSlot> = {};
+    for (const entry of aiPlan?.slots ?? []) {
+      map[entry.paperdoll_slot] = entry;
+    }
+    return map;
+  }, [aiPlan]);
 
   const updateGoalContext = (value: string) => {
     setGoalContext(value);
@@ -304,25 +354,44 @@ export default function GearComparePanel({
     };
   }, [sessionId, stagedBySlot]);
 
-  // Compute smart budget split skipping EXCELLENT slots (unless all are EXCELLENT)
-  const budgetAllocation = useMemo(() => {
-    const upgradeable = COMPARE_SLOTS.filter((s) => {
-      const r = (ratingsBySlot[s]?.rating || "").toUpperCase();
-      return !r.includes("EXCELLENT");
-    });
-    const activeSlots = upgradeable.length > 0 ? upgradeable : COMPARE_SLOTS;
-    const totalWeight = activeSlots.reduce((acc, s) => acc + (BUDGET_WEIGHTS[s] ?? 0.05), 0);
-    const map: Record<string, { share: number; amount: number; skipped: boolean }> = {};
+  // Initialize default checked slots (non-EXCELLENT slots) once per session when no AI plan is active
+  useEffect(() => {
+    if (aiPlan?.slots?.length) return;
+    const key = sessionId ?? "none";
+    if (checkedInitRef.current === key) return;
+    checkedInitRef.current = key;
+    const next: Record<string, boolean> = {};
+    let any = false;
     for (const s of COMPARE_SLOTS) {
-      if (!activeSlots.includes(s)) {
-        map[s] = { share: 0, amount: 0, skipped: true };
-      } else {
-        const share = (BUDGET_WEIGHTS[s] ?? 0.05) / totalWeight;
-        map[s] = { share, amount: Math.max(1, Math.round(share * totalBudget)), skipped: false };
-      }
+      const r = (ratingsBySlot[s]?.rating || "").toUpperCase();
+      const inc = !r.includes("EXCELLENT");
+      next[s] = inc;
+      if (inc) any = true;
     }
-    return { activeSlots, map };
-  }, [ratingsBySlot, totalBudget]);
+    if (!any) {
+      for (const s of COMPARE_SLOTS) next[s] = true;
+    }
+    setCheckedSlots(next);
+  }, [sessionId, ratingsBySlot, aiPlan]);
+
+  const activeTargetSlots = useMemo(() => {
+    const planSlots = (aiPlan?.slots ?? [])
+      .map((s) => s.paperdoll_slot)
+      .filter((s) => COMPARE_SLOTS.includes(s));
+    const checked = COMPARE_SLOTS.filter((s) => Boolean(checkedSlots[s]));
+    if (planSlots.length > 0) {
+      const inPlan = planSlots.filter((s) => checked.includes(s));
+      const extras = checked.filter((s) => !planSlots.includes(s));
+      return [...inPlan, ...extras];
+    }
+    return [...checked].sort((a, b) => {
+      const ra = (ratingsBySlot[a]?.rating || "").toUpperCase();
+      const rb = (ratingsBySlot[b]?.rating || "").toUpperCase();
+      return (RATING_PRIORITY[ra] ?? 2.5) - (RATING_PRIORITY[rb] ?? 2.5);
+    });
+  }, [aiPlan, checkedSlots, ratingsBySlot]);
+
+  const goalBadges = useMemo(() => detectGoalBadges(goalContext), [goalContext]);
 
   const stagedList = useMemo(() => Object.values(stagedBySlot), [stagedBySlot]);
   const stagedCost = useMemo(() => {
@@ -335,6 +404,7 @@ export default function GearComparePanel({
     }
     return total;
   }, [stagedList, currency]);
+  const remainingBudget = Math.max(0, totalBudget - stagedCost);
 
   const stagedPayloadFor = (excludeSlot: string): StagedLoadoutItem[] =>
     Object.entries(stagedBySlot)
@@ -347,23 +417,37 @@ export default function GearComparePanel({
   const simSingleSlot = async (
     targetSlot: string,
     maxPrice: number,
-    options?: { stagedOverride?: StagedLoadoutItem[]; requiredStats?: string[] }
+    options?: {
+      stagedOverride?: StagedLoadoutItem[];
+      requiredStats?: string[];
+      focusOverride?: "balanced" | "offense" | "defence";
+      baseType?: string | null;
+      minEvasion?: number | null;
+      minEnergyShield?: number | null;
+      minArmour?: number | null;
+      currencyOverride?: "divine" | "exalted" | "chaos";
+    }
   ): Promise<SlotSimCache> => {
     if (!sessionId) {
       return { listings: [], error: "Load a PoB2 build first to simulate live market items." };
     }
+    const planSlot = aiPlanBySlot[targetSlot];
     setSimmingSlot(targetSlot);
     try {
       const res = await rankLiveTradeListings({
         session_id: sessionId,
         slot: POB_SLOT_MAP[targetSlot] ?? targetSlot,
-        focus,
+        focus: options?.focusOverride ?? planSlot?.focus ?? "balanced",
         max_price: Math.max(1, maxPrice),
-        currency,
+        currency: options?.currencyOverride ?? planSlot?.currency ?? currency,
         max_listings: scanDepth,
         goal_context: goalContext.trim() || null,
         staged_items: options?.stagedOverride ?? stagedPayloadFor(targetSlot),
-        required_stats: options?.requiredStats,
+        required_stats: options?.requiredStats ?? (planSlot?.required_stats?.length ? planSlot.required_stats : undefined),
+        base_type: options?.baseType ?? planSlot?.base_type ?? null,
+        min_evasion: options?.minEvasion ?? planSlot?.min_evasion ?? null,
+        min_energy_shield: options?.minEnergyShield ?? planSlot?.min_energy_shield ?? null,
+        min_armour: options?.minArmour ?? planSlot?.min_armour ?? null,
         assume_max_quality: assumeMaxQuality,
         assume_max_sockets: assumeMaxSockets,
         assume_auto_runes: assumeAutoRunes,
@@ -418,35 +502,44 @@ export default function GearComparePanel({
   const runFullGearSim = async () => {
     if (!sessionId || fullSimStatus) return;
     cancelFullRef.current = false;
-    const targets = [...budgetAllocation.activeSlots].sort((a, b) => {
-      const ra = (ratingsBySlot[a]?.rating || "").toUpperCase();
-      const rb = (ratingsBySlot[b]?.rating || "").toUpperCase();
-      return (RATING_PRIORITY[ra] ?? 2.5) - (RATING_PRIORITY[rb] ?? 2.5);
-    });
+    const targets = activeTargetSlots;
     if (targets.length === 0) return;
 
-    let remaining = totalBudget;
+    let remaining = remainingBudget > 0 ? remainingBudget : totalBudget;
     const nextStaged: Record<string, RankedLiveListing> = { ...stagedBySlot };
 
     for (let i = 0; i < targets.length; i++) {
       if (cancelFullRef.current) break;
       const s = targets[i];
       const slotLabel = POB_SLOT_MAP[s] ?? s;
-      const remainingSlots = targets.length - i;
-      const alloc = Math.min(remaining, Math.max(1, Math.round(remaining / remainingSlots)));
+      const planSlot = aiPlanBySlot[s];
+      const slotCap =
+        planSlot?.budget && planSlot.budget > 0
+          ? Math.min(remaining, planSlot.budget)
+          : remaining;
+      const alloc = Math.max(1, Math.round(slotCap));
 
       if (i > 0) {
         await sleepWithCountdown(2.5, `Pacing trade API before ${slotLabel}`);
         if (cancelFullRef.current) break;
       }
 
-      setFullSimStatus(`Simming ${slotLabel} (${i + 1}/${targets.length}, up to ${alloc} ${CURRENCY_LABEL[currency]})…`);
+      setFullSimStatus(`Simming ${slotLabel} (${i + 1}/${targets.length}, up to ${alloc} ${CURRENCY_LABEL[planSlot?.currency ?? currency]})…`);
 
       const stagedArg: StagedLoadoutItem[] = Object.entries(nextStaged)
         .filter(([key, it]) => key !== s && Boolean(it.pob_text))
         .map(([key, it]) => ({ slot: POB_SLOT_MAP[key] ?? key, pob_text: it.pob_text as string }));
 
-      let res = await simSingleSlot(s, alloc, { stagedOverride: stagedArg });
+      let res = await simSingleSlot(s, alloc, {
+        stagedOverride: stagedArg,
+        focusOverride: planSlot?.focus ?? undefined,
+        requiredStats: planSlot?.required_stats?.length ? planSlot.required_stats : undefined,
+        baseType: planSlot?.base_type ?? null,
+        minEvasion: planSlot?.min_evasion ?? null,
+        minEnergyShield: planSlot?.min_energy_shield ?? null,
+        minArmour: planSlot?.min_armour ?? null,
+        currencyOverride: planSlot?.currency ?? undefined,
+      });
       // Auto-wait and retry once on short rate-limit responses instead of aborting.
       if (
         res.errorCode === "rate_limited" &&
@@ -458,7 +551,16 @@ export default function GearComparePanel({
         await sleepWithCountdown(res.retryAfter + 1, `Cooling down trade API for ${slotLabel}`);
         if (cancelFullRef.current) break;
         setFullSimStatus(`Retrying ${slotLabel} (${i + 1}/${targets.length})…`);
-        res = await simSingleSlot(s, alloc, { stagedOverride: stagedArg });
+        res = await simSingleSlot(s, alloc, {
+          stagedOverride: stagedArg,
+          focusOverride: planSlot?.focus ?? undefined,
+          requiredStats: planSlot?.required_stats?.length ? planSlot.required_stats : undefined,
+          baseType: planSlot?.base_type ?? null,
+          minEvasion: planSlot?.min_evasion ?? null,
+          minEnergyShield: planSlot?.min_energy_shield ?? null,
+          minArmour: planSlot?.min_armour ?? null,
+          currencyOverride: planSlot?.currency ?? undefined,
+        });
       }
 
       const top = res.listings[0];
@@ -484,7 +586,7 @@ export default function GearComparePanel({
       reqStats.push(`+${missing} to ${label}`);
     }
     if (reqStats.length === 0) return;
-    const budget = budgetAllocation.map[partnerSlot]?.amount || Math.max(5, Math.round(totalBudget * 0.15));
+    const budget = remainingBudget > 0 ? remainingBudget : totalBudget;
     setSlot(partnerSlot);
     await simSingleSlot(partnerSlot, budget, { requiredStats: reqStats });
   };
@@ -536,7 +638,11 @@ export default function GearComparePanel({
 
   const isSelectedStaged = Boolean(selected && stagedBySlot[slot]?.id === selected.id);
   const unit = CURRENCY_LABEL[currency];
-  const segColors = ["bg-[#7c3aed]", "bg-[#a78bfa]", "bg-[#34d399]", "bg-[#f0a35c]", "bg-[#60a5fa]", "bg-[#c084fc]"];
+  const singleSlotCap = (() => {
+    const base = remainingBudget > 0 ? remainingBudget : totalBudget;
+    const planCap = aiPlanBySlot[slot]?.budget;
+    return planCap && planCap > 0 ? Math.min(base, planCap) : base;
+  })();
 
   const slotCapInfo = selected?.craft_rules;
   const edits = selected?.virtual_edits;
@@ -579,36 +685,95 @@ export default function GearComparePanel({
             ) : (
               <button
                 type="button"
-                disabled={simmingSlot !== null || !sessionId}
+                disabled={simmingSlot !== null || !sessionId || activeTargetSlots.length === 0}
                 onClick={() => void runFullGearSim()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#7c3aed] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#8b5cf6] disabled:opacity-50"
               >
                 <Wand2 className="h-3.5 w-3.5" />
-                Sim Full Gear ({budgetAllocation.activeSlots.length} Slots)
+                {aiPlan?.slots?.length
+                  ? `Sim AI Plan (${activeTargetSlots.length} Slots)`
+                  : `Sim Selected (${activeTargetSlots.length} Slots)`}
               </button>
             )}
           </div>
         </div>
 
-        {/* Build Goal & Synced Total Budget */}
+        {/* Active AI Upgrade Plan Banner */}
+        {aiPlan && aiPlan.slots.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#5b408c] bg-[#181226] px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 font-semibold text-[#e9d5ff]">
+                <Sparkles className="h-3.5 w-3.5 text-[#a78bfa]" />
+                {aiPlan.title}
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {aiPlan.slots.map((ps) => (
+                  <button
+                    key={ps.slot}
+                    type="button"
+                    onClick={() => setSlot(ps.paperdoll_slot)}
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition ${
+                      slot === ps.paperdoll_slot
+                        ? "border-[#a78bfa] bg-[#2a1f45] text-white"
+                        : "border-[#382b52] bg-[#120e1c] text-[#c4b5fd] hover:border-[#7c3aed]"
+                    }`}
+                  >
+                    {ps.slot} · {ps.budget}{CURRENCY_LABEL[ps.currency]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {onClearAiPlan && (
+              <button
+                type="button"
+                onClick={onClearAiPlan}
+                className="shrink-0 rounded border border-[#382b52] bg-[#120e1c] px-2 py-0.5 text-[11px] text-[#c4b5fd] transition hover:border-[#a78bfa] hover:text-white"
+              >
+                Clear Plan
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Build Goal & Overall Budget */}
         <div className="grid grid-cols-1 gap-3 [@container(min-width:780px)]:grid-cols-[minmax(0,1fr)_360px] [@container(min-width:1280px)]:grid-cols-[minmax(0,1fr)_420px]">
-          <label className="block space-y-1">
-            <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#c4b5fd]">
-              <Target className="h-3 w-3" /> Build Goal / Context
-            </span>
-            <input
-              type="text"
-              value={goalContext}
-              onChange={(e) => updateGoalContext(e.target.value)}
-              placeholder="e.g. Max boss DPS, keep 75% ele / 85% chaos res, need +25 Spirit..."
-              className="w-full rounded-lg border border-[#2f2546] bg-[#14141a] px-3 py-1.5 text-xs text-[#eae8e3] placeholder:text-[#666473] focus:border-[#a78bfa] focus:outline-none"
-            />
-          </label>
+          <div className="space-y-1.5">
+            <label className="block space-y-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#c4b5fd]">
+                <Target className="h-3 w-3" /> Build Goal / Context
+              </span>
+              <input
+                type="text"
+                value={goalContext}
+                onChange={(e) => updateGoalContext(e.target.value)}
+                placeholder="e.g. More evasion and deflection while maintaining poison DPS and capped resists..."
+                className="w-full rounded-lg border border-[#2f2546] bg-[#14141a] px-3 py-1.5 text-xs text-[#eae8e3] placeholder:text-[#666473] focus:border-[#a78bfa] focus:outline-none"
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+              {goalBadges.length > 0 ? (
+                goalBadges.map((b) => (
+                  <span
+                    key={b}
+                    className="rounded-full border border-[#3d2d5c] bg-[#181226] px-2 py-0.5 font-medium text-[#d8c9ff]"
+                  >
+                    {b}
+                  </span>
+                ))
+              ) : (
+                <span className="text-[#6d6b7a]">
+                  Balanced (DPS + EHP) — describe your goal above to focus the search
+                </span>
+              )}
+            </div>
+          </div>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-medium text-[#92919c]">Total Budget</span>
-              <span className="text-[#6d6b7a]">Includes cheaper chaos/ex deals</span>
+              <span className="font-medium text-[#92919c]">Overall Budget</span>
+              <span className="font-mono text-[#c4b5fd]">
+                Remaining: {remainingBudget.toFixed(remainingBudget % 1 === 0 ? 0 : 1)} / {totalBudget} {unit}
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <input
@@ -626,7 +791,7 @@ export default function GearComparePanel({
                 step="any"
                 value={totalBudget}
                 onChange={(e) => setTotalBudget(Math.max(1, Number(e.target.value) || 1))}
-                aria-label="Exact total budget"
+                aria-label="Exact overall budget"
                 className="w-20 shrink-0 rounded-lg border border-[#2a2a35] bg-[#14141a] px-2 py-1.5 text-right font-mono text-xs text-[#eae8e3] focus:border-[#a78bfa] focus:outline-none"
               />
               <select
@@ -642,24 +807,9 @@ export default function GearComparePanel({
           </div>
         </div>
 
-        {/* Priority + 3 Virtual Optimization Toggles */}
+        {/* Scan Depth + Single Slot Sim + Virtual Optimization Toggles */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1e1e26] pt-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-[#92919c]">Priority:</span>
-            <div className="inline-flex overflow-hidden rounded-lg border border-[#2a2a35] bg-[#14141a]">
-              {(["balanced", "offense", "defence"] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setFocus(f)}
-                  className={`px-2.5 py-1 text-xs font-medium transition ${
-                    focus === f ? "bg-[#251b38] text-[#c4b5fd]" : "text-[#8e8d94] hover:text-[#eae8e3]"
-                  }`}
-                >
-                  {f === "balanced" ? "Balanced" : f === "offense" ? "Max DPS" : "Defence"}
-                </button>
-              ))}
-            </div>
             <span
               className="text-[11px] font-medium text-[#92919c]"
               title="10 listings per trade fetch batch; 50 best for single-slot deep scans"
@@ -686,7 +836,7 @@ export default function GearComparePanel({
             <button
               type="button"
               disabled={simmingSlot !== null || fullSimStatus !== null || !sessionId}
-              onClick={() => void simSingleSlot(slot, budgetAllocation.map[slot]?.amount || totalBudget)}
+              onClick={() => void simSingleSlot(slot, singleSlotCap)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#4c3575] bg-[#181324] px-3 py-1 text-xs font-medium text-[#e9d5ff] transition hover:border-[#a78bfa] disabled:opacity-50"
             >
               {simmingSlot === slot && !fullSimStatus ? (
@@ -713,29 +863,6 @@ export default function GearComparePanel({
               <input type="checkbox" checked={assumeAutoRunes} onChange={(e) => setAssumeAutoRunes(e.target.checked)} className="h-3.5 w-3.5 accent-[#a78bfa]" />
               <span>Auto-Fill / Overwrite Runes</span>
             </label>
-          </div>
-        </div>
-
-        {/* Smart Budget Split Bar */}
-        <div className="space-y-1 pt-0.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8e8d94]">
-            <span>Smart split (skips <strong className="text-[#6ee7b7]">EXCELLENT</strong> slots; unused rolls over)</span>
-            <span className="truncate font-mono text-[#c4b5fd]">
-              {budgetAllocation.activeSlots
-                .slice(0, 5)
-                .map((s) => `${POB_SLOT_MAP[s]} ${budgetAllocation.map[s].amount}${unit}`)
-                .join(" · ")}
-            </span>
-          </div>
-          <div className="flex h-2 w-full overflow-hidden rounded-full border border-[#22222a] bg-[#14141a]">
-            {budgetAllocation.activeSlots.map((s, idx) => (
-              <div
-                key={s}
-                title={`${POB_SLOT_MAP[s]}: ${budgetAllocation.map[s].amount} ${unit}`}
-                style={{ width: `${budgetAllocation.map[s].share * 100}%` }}
-                className={`h-full border-r border-[#0e0e13] last:border-r-0 ${segColors[idx % segColors.length]}`}
-              />
-            ))}
           </div>
         </div>
       </section>
@@ -885,26 +1012,74 @@ export default function GearComparePanel({
             <span className="text-[11px] font-semibold uppercase tracking-wide text-[#92919c]">
               Full Gear ({availableItems.length})
             </span>
+            <div className="flex items-center gap-2 text-[10.5px]">
+              <button
+                type="button"
+                onClick={() => {
+                  const next: Record<string, boolean> = {};
+                  for (const s of COMPARE_SLOTS) next[s] = true;
+                  setCheckedSlots(next);
+                }}
+                className="text-[#a78bfa] hover:text-[#e9d5ff]"
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setCheckedSlots({})}
+                className="text-[#8e8d94] hover:text-[#eae8e3]"
+              >
+                None
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-1.5 [@container(min-width:860px)]:grid-cols-1">
             {COMPARE_SLOTS.map((slotKey) => {
               const it = availableItems.find((x) => x.slot === slotKey);
               const rating = ratingsBySlot[slotKey]?.rating;
-              const alloc = budgetAllocation.map[slotKey];
               const isSelected = slotKey === slot;
-              const stagedHere = Boolean(stagedBySlot[slotKey]);
+              const isChecked = Boolean(checkedSlots[slotKey]);
+              const stagedItem = stagedBySlot[slotKey];
+              const stagedHere = Boolean(stagedItem);
+              const planHere = aiPlanBySlot[slotKey];
               const cachedTop = simCache[slotKey]?.listings[0];
+              const statusLabel = stagedHere
+                ? `Staged · ${stagedItem.price.text}`
+                : planHere
+                  ? planHere.budget > 0
+                    ? `AI Target · ≤${planHere.budget}${CURRENCY_LABEL[planHere.currency]}`
+                    : "AI Target"
+                  : isChecked
+                    ? "Selected"
+                    : "Keep";
               return (
-                <button
+                <div
                   key={slotKey}
-                  type="button"
                   onClick={() => setSlot(slotKey)}
-                  className={`flex items-start gap-2.5 rounded-lg border p-2 text-left transition ${
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSlot(slotKey);
+                    }
+                  }}
+                  className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 text-left transition ${
                     isSelected
                       ? "border-[#a78bfa] bg-[#181226]"
                       : "border-[#1e1e26] bg-[#111117] hover:border-[#372952]"
                   }`}
                 >
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    aria-label={`Include ${POB_SLOT_MAP[slotKey]} in simulation`}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) =>
+                      setCheckedSlots((prev) => ({ ...prev, [slotKey]: e.target.checked }))
+                    }
+                    className="mt-2.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-[#a78bfa]"
+                  />
                   {it?.icon_url ? (
                     <img
                       src={it.icon_url}
@@ -934,7 +1109,9 @@ export default function GearComparePanel({
                       {stagedHere && <span className="shrink-0 text-[10px] font-semibold text-[#6ee7b7]">✓</span>}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 font-mono text-[10px] text-[#8e8d94]">
-                      <span>{alloc?.skipped ? "Skipped" : `${alloc?.amount ?? 0}${unit}`}</span>
+                      <span className={stagedHere ? "text-[#6ee7b7]" : planHere ? "text-[#c4b5fd]" : ""}>
+                        {statusLabel}
+                      </span>
                       {simmingSlot === slotKey ? (
                         <span className="inline-flex items-center gap-1 text-[#c4b5fd]">
                           <Loader2 className="h-2.5 w-2.5 animate-spin" /> Sim
@@ -948,7 +1125,7 @@ export default function GearComparePanel({
                       ) : null}
                     </div>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -956,6 +1133,35 @@ export default function GearComparePanel({
 
         {/* Right Detail Pane */}
         <div className="flex min-w-0 flex-col gap-3">
+          {aiPlanBySlot[slot] && (
+            <div className="rounded-lg border border-[#4c3575] bg-[#161124] px-3.5 py-2 text-xs text-[#e9d5ff]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-[#c4b5fd]">
+                  AI Target for {POB_SLOT_MAP[slot] ?? slot}
+                  {aiPlanBySlot[slot].base_type ? ` · ${aiPlanBySlot[slot].base_type}` : ""}
+                  {aiPlanBySlot[slot].min_evasion ? ` · ≥${aiPlanBySlot[slot].min_evasion.toLocaleString("en-US")} Eva` : ""}
+                  {aiPlanBySlot[slot].min_energy_shield ? ` · ≥${aiPlanBySlot[slot].min_energy_shield.toLocaleString("en-US")} ES` : ""}
+                  {aiPlanBySlot[slot].min_armour ? ` · ≥${aiPlanBySlot[slot].min_armour.toLocaleString("en-US")} Armour` : ""}
+                </span>
+                <span className="font-mono text-[11px] text-[#a78bfa]">
+                  Budget: {aiPlanBySlot[slot].budget} {CURRENCY_LABEL[aiPlanBySlot[slot].currency]}
+                </span>
+              </div>
+              {aiPlanBySlot[slot].note && (
+                <p className="mt-1 text-[11px] text-[#c4b5fd]/85">{aiPlanBySlot[slot].note}</p>
+              )}
+              {aiPlanBySlot[slot].required_stats.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {aiPlanBySlot[slot].required_stats.map((st, i) => (
+                    <span key={i} className="rounded border border-[#3d2d5c] bg-[#100c1a] px-1.5 py-0.5 text-[10px] text-[#d8c9ff]">
+                      {st}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {error && (
             <div className="rounded-lg border border-[#5c2b2b] bg-[#1e1010] px-3 py-2 text-xs text-[#fca5a5]">
               {error}
@@ -1012,6 +1218,16 @@ export default function GearComparePanel({
                       <div className="mt-0.5 flex flex-wrap gap-1.5 font-mono text-[10px]">
                         <span className={pctColor(item.dps_pct)}>DPS {formatPct(item.dps_pct)}</span>
                         <span className={pctColor(item.ehp_pct)}>EHP {formatPct(item.ehp_pct)}</span>
+                        {typeof item.changes?.evasion === "number" && Math.abs(item.changes.evasion) >= 50 && (
+                          <span className={pctColor(item.changes.evasion)}>
+                            Eva {item.changes.evasion > 0 ? "+" : ""}{Math.round(item.changes.evasion)}
+                          </span>
+                        )}
+                        {typeof item.changes?.deflect_chance === "number" && Math.abs(item.changes.deflect_chance) >= 1 && (
+                          <span className={pctColor(item.changes.deflect_chance)}>
+                            Defl {item.changes.deflect_chance > 0 ? "+" : ""}{Math.round(item.changes.deflect_chance)}%
+                          </span>
+                        )}
                       </div>
                     </button>
                   );

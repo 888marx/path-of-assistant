@@ -37,6 +37,7 @@ from app.item_parser import (
     split_typed_text,
 )
 from app.item_translate import english_text_for_metrics, translate_item_offline
+from app.live_trade_ranker import take_compare_plan
 from app.passive_respec import MAX_POINTS, take_chat_result
 from app.passive_tree import get_passive_tree
 from app.poe_ninja import (
@@ -166,6 +167,7 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
 - Runic Ward IS calculated by Path of Building 2 and is part of EHP: `runic_ward_before` / `runic_ward_after` or `runic_ward` show it apart. Never add it to EHP again and never say PoB2 does not calculate it. To judge a runeforged item, compare it like any other.
 - Always respond in the **same language as the user's latest message**, even when earlier turns of the conversation were in another language, keeping official PoE 2 item, skill, ascendancy, passive node, and league names in English.
 - Include clickable Markdown links to the sources you used.
+- **Gear upgrade consultation & selective slots:** When the user asks for gear upgrades or how to improve their build and important constraints are still unclear (such as **overall budget**, **primary goal** like bossing vs mapping vs tankiness/Evasion/Deflection/ES/speed, **must-keep uniques/slots**, or **willingness to respec passives/gems**), **ask 2–3 short, concrete clarifying questions first** (only for details they haven't already provided) before running live trade searches or proposing a shopping list. Never try to replace every gear slot by default: inspect the loaded build first, **only target the 1–4 bottleneck slots** that meaningfully serve the user's goal, and explicitly state which strong or build-defining slots to **keep as-is**.
 - **Keep answers concise and scannable.** Stay directly scoped to what the user asked — do NOT dump a full multi-section build audit unless they explicitly ask an open-ended question ("what next", "review my build"). For multi-item or multi-step recommendations, organize with numbered `### 1. Slot — Short Goal (+X% EHP / +Y% DPS)` headings so the app can render them as collapsible upgrade cards. Inside each section, prefer short labeled bullets (**Keep:**, **Add:** / **Swap:**, **Result:**) over dense paragraphs, and put breakpoint or attribute warnings in a Markdown blockquote (`> **Warning:** ...`). Lead with a 2–3 sentence verdict/answer, use **bold** for item, skill, passive node, and stat names — NEVER wrap them in backticks (`` `...` ``).
 - {no_working_notes}
 """
@@ -3489,6 +3491,28 @@ def _equip_tool_wanted(session_id: str | None, latest_user_text: str) -> bool:
         return False
 
 
+def _format_compare_plan_tool_block(session_id: str, api_base_url: str | None) -> str:
+    """Prompt block allowing the AI to push a structured upgrade plan straight into the Gear Compare tab."""
+    command = f"{_python_for_shell()} scripts/poe2_tool.py push-compare-plan --session {session_id}"
+    if api_base_url:
+        command += f" --api {api_base_url}"
+    return (
+        "### GEAR COMPARE PLAN TOOL (populates the app's Compare tab directly)\n"
+        "You CAN populate the user's **Gear Compare** tab directly with exact per-slot budgets, bases, "
+        "minimum defences, and required mods. NEVER say you cannot add items or a plan to the Compare tab.\n"
+        "Run this whenever you propose a multi-slot gear upgrade plan with a budget, OR whenever the user asks "
+        "to add/send/put a plan or items into the Compare tab:\n"
+        f"`{command} --title \"<short title>\" --goal \"<goal text>\" --budget <total> --currency <divine|exalted|chaos> "
+        "--focus <balanced|offense|defence> --slots-json '[{\"slot\":\"Body Armour\",\"budget\":0,"
+        "\"focus\":\"defence\",\"base_type\":\"Hardleather Coat\",\"min_evasion\":2000,"
+        "\"required_stats\":[\"Gain Deflection Rating equal to #% of Evasion Rating\"],\"note\":\"Keep Craiceann rune\"}]'`\n"
+        "Treat `--budget` as the user's **overall budget** (do NOT force a split across all 10 slots). Put **ONLY the specific slots that actually need upgrading** in `--slots-json` (typically 1–4 slots; omit slots to keep as-is). Per-slot `budget` is optional (`0` means use the remaining overall budget).\n"
+        "Each slot object supports: `slot`, optional `budget` (`0` = overall remaining), `currency`, `focus`, `base_type`, "
+        "`min_evasion`, `min_energy_shield`, `min_armour`, `required_stats`, `preferred_mods`, `note`.\n"
+        "After running it, tell the user the plan is loaded in **Gear Compare** with a single click to simulate live listings."
+    )
+
+
 def _format_respec_tool_block(session_id: str, api_base_url: str | None) -> str:
     """Prompt block for the passive respec tool, given with every loaded PoB2 build. The model decides, in any language."""
     command = f"{_python_for_shell()} scripts/poe2_tool.py passive-respec --session {session_id}"
@@ -3797,7 +3821,9 @@ async def _answer_chat_turn(
     respec_tool_offered = bool(active_session and session_id and (loaded_build or {}).get("pob_xml_path"))
     if respec_tool_offered:
         precomputed_blocks.append(_format_respec_tool_block(session_id, api_base_url))
+        precomputed_blocks.append(_format_compare_plan_tool_block(session_id, api_base_url))
         take_chat_result(session_id)  # left over from an answer that was stopped
+        take_compare_plan(session_id)  # left over from an answer that was stopped
 
     upload_dir: Path | None = None
     saved_image_paths: list[str] = []
@@ -4040,6 +4066,9 @@ async def _answer_chat_turn(
     passive_plan = take_chat_result(session_id) if respec_tool_offered else None
     if passive_plan and not (passive_plan["remove"] or passive_plan["add"]):
         passive_plan = None
+    compare_plan = take_compare_plan(session_id) if respec_tool_offered else None
+    if compare_plan and not compare_plan.get("slots"):
+        compare_plan = None
     if session_id and active_session and final_answer:
         session_store.append_message(
             session_id,
@@ -4049,9 +4078,12 @@ async def _answer_chat_turn(
             comparisons=_cards_to_store(comparison_cards),
             statuses=statuses,
             passive_plan=passive_plan,
+            compare_plan=compare_plan,
         )
     if passive_plan:
         yield {"type": "passive_plan", "plan": passive_plan}
+    if compare_plan:
+        yield {"type": "compare_plan", "plan": compare_plan}
 
     # The agent equipped the compared item during this turn: hand the updated build to the UI
     if equip_tool_offered and session_id and _session_build_marker(session_id) != build_marker_before:

@@ -71,7 +71,7 @@ from app.item_translate import (
     translate_item_to_english,
 )
 from app.item_upgrades import find_upgrades
-from app.live_trade_ranker import evaluate_virtual_loadout, rank_live_listings
+from app.live_trade_ranker import evaluate_virtual_loadout, rank_live_listings, store_compare_plan
 from app.item_value import assess_item, price_spec
 from app.passive_respec import MAX_POINTS, passive_respec, remember_for_chat
 from app.mobalytics_parser import (
@@ -3115,14 +3115,51 @@ class RankLiveListingsRequest(BaseModel):
     goal_context: str | None = None
     staged_items: list[dict[str, str]] | None = None
     required_stats: list[str] | None = None
+    base_type: str | None = None
+    min_evasion: int | None = None
+    min_energy_shield: int | None = None
+    min_armour: int | None = None
     assume_max_quality: bool = True
     assume_max_sockets: bool = True
     assume_auto_runes: bool = True
 
 
+class ComparePlanSlotInput(BaseModel):
+    slot: str
+    budget: float = Field(default=0.0, ge=0)
+    currency: Literal["exalted", "divine", "chaos"] | None = None
+    focus: Literal["balanced", "offense", "defence"] | None = None
+    base_type: str | None = None
+    min_evasion: int | None = None
+    min_energy_shield: int | None = None
+    min_armour: int | None = None
+    required_stats: list[str] = Field(default_factory=list)
+    preferred_mods: list[str] = Field(default_factory=list)
+    note: str = ""
+
+
+class ComparePlanRequest(BaseModel):
+    session_id: str
+    title: str = "AI Upgrade Plan"
+    goal_context: str = ""
+    total_budget: float = Field(default=10.0, gt=0)
+    currency: Literal["exalted", "divine", "chaos"] = "divine"
+    focus: Literal["balanced", "offense", "defence"] = "balanced"
+    slots: list[ComparePlanSlotInput] = Field(default_factory=list)
+
+
 class VirtualLoadoutStatsRequest(BaseModel):
     session_id: str
     staged_items: list[dict[str, str]] = Field(default_factory=list)
+
+
+@app.post("/api/compare-plan")
+async def compare_plan_endpoint(req: ComparePlanRequest):
+    session = session_store.get_session(req.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    stored = store_compare_plan(req.session_id, req.model_dump())
+    return {"ok": True, "plan": stored}
 
 
 @app.post("/api/trade/rank-listings")
@@ -3150,6 +3187,10 @@ async def rank_live_listings_endpoint(req: RankLiveListingsRequest):
         goal_context=req.goal_context,
         staged_items=req.staged_items,
         required_stats=req.required_stats,
+        base_type=req.base_type,
+        min_evasion=req.min_evasion,
+        min_energy_shield=req.min_energy_shield,
+        min_armour=req.min_armour,
         assume_max_quality=req.assume_max_quality,
         assume_max_sockets=req.assume_max_sockets,
         assume_auto_runes=req.assume_auto_runes,

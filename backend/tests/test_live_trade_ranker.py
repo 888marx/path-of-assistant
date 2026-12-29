@@ -533,3 +533,148 @@ def test_evaluate_virtual_loadout_includes_hp_es_evasion_and_deflection_deltas()
     assert parsed["defence"]["evade_chance"] == 36
     assert parsed["defence"]["deflection_rating"] == 1265.5
     assert parsed["defence"]["deflect_chance"] == 10
+
+
+def test_parse_goal_context_defence_and_maintain_poison_dots():
+    from app.live_trade_ranker import _parse_goal_context, _rank_key
+
+    goal = _parse_goal_context(
+        "Can you check what the top poisonburst arrow monk players are doing build wise ? "
+        "it looks like they have more evasion and flection than me, like much more while "
+        "maintaining high poison dots damage. how could i achieve that for around 60divs ?"
+    )
+    assert goal["prefer_defence"] is True
+    assert goal["prefer_offense"] is False
+    assert goal["keep_dps"] is True
+    assert goal["wants_evasion"] is True
+    assert goal["wants_deflection"] is True
+
+    goal_extra = _parse_goal_context("Need +30 spirit, faster movement speed, and more ES while keeping DPS")
+    assert goal_extra["wants_spirit"] is True
+    assert goal_extra["wants_speed"] is True
+    assert goal_extra["wants_es"] is True
+    assert goal_extra["keep_dps"] is True
+
+    # A bow/chest losing -20% DPS must rank below one preserving DPS when keep_dps=True
+    big_ehp_lose_dps = {"dps_pct": -20.0, "ehp_pct": 25.0, "changes": {"evasion": 1000, "deflect_chance": 5}}
+    keep_dps_gain_ehp = {"dps_pct": -1.0, "ehp_pct": 12.0, "changes": {"evasion": 1200, "deflect_chance": 6}}
+    assert _rank_key(keep_dps_gain_ehp, "balanced", goal) > _rank_key(big_ehp_lose_dps, "balanced", goal)
+
+
+def test_special_rune_carryover_and_no_downgrade_of_listed_runes():
+    from app.live_trade_ranker import _apply_virtual_optimizations, _current_slot_special_runes, slot_craft_rules
+
+    xml = """<PathOfBuilding2><Items activeItemSet="1"><ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet>
+    <Item id="1">Rarity: RARE
+Gloom Keep
+Sleek Jacket
+Sockets: S S
+Implicits: 0
+{rune}50% reduced effect of Curses on you
+{rune}+12% to Fire Resistance
++100 to maximum Life
+</Item></Items></PathOfBuilding2>"""
+    carried = _current_slot_special_runes(xml, "Body Armour")
+    assert carried == ["50% reduced effect of Curses on you"]
+
+    # Listing already has strong rune mods; virtual overwrite returning worse score must be discarded
+    entry = {
+        "id": "b-rune",
+        "item": {
+            "name": "Strong Chest",
+            "baseType": "Hardleather Coat",
+            "rarity": "RARE",
+            "sockets": [{"group": 0}, {"group": 1}],
+            "explicitMods": [{"description": "+100 to maximum Life"}],
+            "runeMods": [{"description": "50% reduced effect of Curses on you"}],
+        },
+    }
+    raw_eval = {"verdict": "better", "dps_pct": 0.0, "ehp_pct": 18.0, "changes": {}}
+    engine = MagicMock()
+    def fake_eval(_xml, _slot, _entry, _engine, pob_text_override=None):
+        if pob_text_override and "50% reduced effect of Curses on you" in pob_text_override:
+            return {"verdict": "better", "dps_pct": 0.0, "ehp_pct": 18.0, "changes": {}}
+        return {"verdict": "worse", "dps_pct": 0.0, "ehp_pct": 5.0, "changes": {}}
+
+    with patch("app.live_trade_ranker._cached_rune_price_div", return_value=0.05), patch(
+        "app.live_trade_ranker.evaluate_listing_in_pob",
+        side_effect=fake_eval,
+    ):
+        final_eval, pob_text, edits = _apply_virtual_optimizations(
+            xml,
+            entry,
+            raw_eval,
+            "Body Armour",
+            "defence",
+            slot_craft_rules("Body Armour", base_type="Hardleather Coat"),
+            None,
+            engine,
+            carry_runes=[],
+        )
+    assert final_eval["ehp_pct"] == 18.0
+    assert edits["runes_added"] == []
+    assert "50% reduced effect of Curses on you" in pob_text
+
+
+def test_compare_plan_store_and_one_shot_take():
+    from app.live_trade_ranker import store_compare_plan, take_compare_plan
+
+    stored = store_compare_plan(
+        "sess-cp-1",
+        {
+            "title": "60div Evasion & Deflection",
+            "goal_context": "more evasion and deflection while maintaining poison DPS",
+            "total_budget": 60,
+            "currency": "divine",
+            "focus": "defence",
+            "slots": [
+                {
+                    "slot": "Body Armour",
+                    "budget": 20,
+                    "base_type": "Hardleather Coat",
+                    "min_evasion": 2000,
+                    "required_stats": ["Gain Deflection Rating equal to #% of Evasion Rating"],
+                    "note": "Keep Craiceann rune",
+                },
+                {"slot": "NotARealSlot", "budget": 5},
+            ],
+        },
+    )
+    assert len(stored["slots"]) == 1
+    assert stored["slots"][0]["paperdoll_slot"] == "body"
+    assert stored["slots"][0]["min_evasion"] == 2000
+    assert take_compare_plan("sess-cp-1") == stored
+    assert take_compare_plan("sess-cp-1") is None
+
+
+def test_rank_live_listings_skips_generic_upgrade_spec_with_ai_filters():
+    from app.live_trade_ranker import rank_live_listings
+
+    captured_specs: list[dict] = []
+
+    async def fake_fetch(spec, max_listings=20, max_wait_s=15.0):
+        captured_specs.append(dict(spec))
+        return {"ok": True, "listings": [], "query_id": "q1", "league": "Conquerors of Wraeclast", "total": 0}
+
+    with patch("app.live_trade_ranker._upgrade_trade_spec") as mock_upg, patch(
+        "app.live_trade_ranker._weigh",
+        return_value=({"category": "armour.chest", "weighted_sum": {"mods": [{"id": "explicit.ev", "text": "+100 to Evasion Rating"}]}}, None),
+    ), patch("app.live_trade_ranker.fetch_trade_listings", side_effect=fake_fetch):
+        res = asyncio.run(
+            rank_live_listings(
+                "<xml/>",
+                "Body Armour",
+                "defence",
+                20,
+                "divine",
+                MagicMock(),
+                base_type="Hardleather Coat",
+                min_evasion=2000,
+                required_stats=["Gain Deflection Rating equal to #% of Evasion Rating"],
+            )
+        )
+    mock_upg.assert_not_called()
+    assert res["ok"] is True
+    assert captured_specs[0]["base_type"] == "Hardleather Coat"
+    assert captured_specs[0]["min_evasion"] == 2000
+    assert captured_specs[0]["required_stats"] == ["Gain Deflection Rating equal to #% of Evasion Rating"]

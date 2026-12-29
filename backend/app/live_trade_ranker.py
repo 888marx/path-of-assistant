@@ -68,6 +68,147 @@ _DEFICIT_RUNES: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
     (("ChaosResist", "chaos_res"), "Soul Core of Tacati", "+7% to Chaos Resistance", "Soul Core of Tacati"),
 )
 
+_GENERIC_RUNE_SUBSTRINGS = (
+    "+12% to fire resistance",
+    "+12% to cold resistance",
+    "+12% to lightning resistance",
+    "+7% to chaos resistance",
+    "+25 to maximum life",
+    "14% increased armour, evasion and energy shield",
+    "16% increased physical damage",
+)
+
+_SPECIAL_RUNE_KEYWORDS = (
+    "bonded:",
+    "reduced effect of curses",
+    "additional arrow",
+    "poisons at the same time",
+    "additional crafted modifier",
+)
+
+# One-shot handoff store from AI chat tool -> Gear Compare tab (matches passive_respec.py)
+_compare_plans: dict[str, dict[str, Any]] = {}
+
+
+def _clean_rune_line(line: str) -> str:
+    cleaned = re.sub(r"\{[^}]*\}", "", line).strip()
+    cleaned = re.sub(r"\s*\((?:rune|r[uü]n)\)\s*$", "", cleaned, flags=re.IGNORECASE).strip()
+    return cleaned
+
+
+def _current_slot_special_runes(build_xml: str, slot_name: str) -> list[str]:
+    """Read non-generic socketed runes (e.g. Craiceann's Rune of Warding) from the worn item in ``slot_name``."""
+    try:
+        items = worn_items(build_xml)
+        raw = items.get(slot_name) or ""
+    except Exception:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for line in raw.splitlines():
+        low = line.lower()
+        is_rune_line = "{rune}" in low or "(rune)" in low or "(rün)" in low
+        is_special = any(kw in low for kw in _SPECIAL_RUNE_KEYWORDS)
+        if not (is_rune_line or is_special):
+            continue
+        cleaned = _clean_rune_line(line)
+        clow = cleaned.lower()
+        if not cleaned or clow in seen:
+            continue
+        if any(g in clow for g in _GENERIC_RUNE_SUBSTRINGS) and not is_special:
+            continue
+        if is_rune_line or is_special:
+            seen.add(clow)
+            out.append(cleaned)
+    return out
+
+
+def normalize_compare_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    """Normalize an AI-pushed multi-slot Gear Compare plan."""
+    title = str(plan.get("title") or "AI Upgrade Plan").strip()[:120]
+    goal_context = str(plan.get("goal_context") or "").strip()[:800]
+    currency = str(plan.get("currency") or "divine").strip().lower()
+    if currency not in ("divine", "exalted", "chaos"):
+        currency = "divine"
+    focus = str(plan.get("focus") or "balanced").strip().lower()
+    if focus not in ("balanced", "offense", "defence"):
+        focus = "balanced"
+    try:
+        total_budget = max(1.0, float(plan.get("total_budget") or 10.0))
+    except (TypeError, ValueError):
+        total_budget = 10.0
+
+    norm_slots: list[dict[str, Any]] = []
+    seen_pob: set[str] = set()
+    for raw in plan.get("slots") or []:
+        if not isinstance(raw, dict):
+            continue
+        pob_name = pob_slot(str(raw.get("slot") or ""))
+        if not pob_name or pob_name in seen_pob:
+            continue
+        paperdoll = POB_TO_PAPERDOLL_ALL_SETS.get(pob_name)
+        if not paperdoll:
+            continue
+        seen_pob.add(pob_name)
+        slot_cur = str(raw.get("currency") or currency).strip().lower()
+        if slot_cur not in ("divine", "exalted", "chaos"):
+            slot_cur = currency
+        slot_focus_raw = str(raw.get("focus") or "").strip().lower()
+        slot_focus = slot_focus_raw if slot_focus_raw in ("balanced", "offense", "defence") else None
+        try:
+            budget = max(0.0, float(raw.get("budget") or 0.0))
+        except (TypeError, ValueError):
+            budget = 0.0
+
+        def _opt_pos_int(val: Any) -> int | None:
+            try:
+                num = int(val)
+                return num if num > 0 else None
+            except (TypeError, ValueError):
+                return None
+
+        req_stats = [str(s).strip() for s in (raw.get("required_stats") or []) if str(s).strip()]
+        pref_mods = [str(s).strip() for s in (raw.get("preferred_mods") or []) if str(s).strip()]
+        base_type = str(raw.get("base_type") or "").strip() or None
+        note = str(raw.get("note") or "").strip()[:300]
+
+        norm_slots.append(
+            {
+                "slot": pob_name,
+                "paperdoll_slot": paperdoll,
+                "budget": round(budget, 2),
+                "currency": slot_cur,
+                "focus": slot_focus,
+                "base_type": base_type,
+                "min_evasion": _opt_pos_int(raw.get("min_evasion")),
+                "min_energy_shield": _opt_pos_int(raw.get("min_energy_shield")),
+                "min_armour": _opt_pos_int(raw.get("min_armour")),
+                "required_stats": req_stats,
+                "preferred_mods": pref_mods,
+                "note": note,
+            }
+        )
+
+    return {
+        "title": title,
+        "goal_context": goal_context,
+        "total_budget": round(total_budget, 2),
+        "currency": currency,
+        "focus": focus,
+        "slots": norm_slots,
+    }
+
+
+def store_compare_plan(session_id: str, plan: dict[str, Any]) -> dict[str, Any]:
+    normalized = normalize_compare_plan(plan)
+    if session_id:
+        _compare_plans[session_id] = normalized
+    return normalized
+
+
+def take_compare_plan(session_id: str | None) -> dict[str, Any] | None:
+    return _compare_plans.pop(session_id or "", None)
+
 
 def _strip_poe2_markup(text: str) -> str:
     return _POE2_MARKUP_RE.sub(r"\1", text).strip()
@@ -465,15 +606,25 @@ def _choose_virtual_runes(
     effective_sockets: int,
     raw_eval: dict[str, Any],
     focus: str,
+    *,
+    carry_runes: list[str] | None = None,
 ) -> tuple[list[str], list[str], float]:
-    """Pick virtual runes (deficit-first resists, then best generic stat) for ``effective_sockets``."""
+    """Pick virtual runes: carry over special equipped runes first, then deficit resists, then generic."""
     if effective_sockets <= 0:
         return [], [], 0.0
 
     names: list[str] = []
     mod_lines: list[str] = []
+    purchased_names: list[str] = []
     changes = raw_eval.get("changes") or {}
     is_weapon = slot_name == "Weapon 1"
+
+    # Pass 0: Carry over special equipped runes (e.g. Craiceann's Rune of Warding)
+    for mod_line in carry_runes or []:
+        if len(names) >= effective_sockets:
+            break
+        names.append(f"Carried Rune: {mod_line}")
+        mod_lines.append(mod_line)
 
     # Pass 1: Cover resistance deficits on armour / non-weapon slots first
     if not is_weapon and isinstance(changes, dict):
@@ -484,20 +635,24 @@ def _choose_virtual_runes(
             if drop < -1.0:
                 names.append(r_name)
                 mod_lines.append(r_mod)
+                purchased_names.append(r_name)
 
     # Pass 2: Fill remaining sockets with strongest generic rune for the slot & priority
     while len(names) < effective_sockets:
         if is_weapon:
             names.append("Greater Iron Rune")
             mod_lines.append("16% increased Physical Damage")
+            purchased_names.append("Greater Iron Rune")
         elif focus == "defence":
             names.append("Iron Rune")
             mod_lines.append("14% increased Armour, Evasion and Energy Shield")
+            purchased_names.append("Iron Rune")
         else:
             names.append("Body Rune")
             mod_lines.append("+25 to maximum Life")
+            purchased_names.append("Body Rune")
 
-    cost_div = round(sum(_cached_rune_price_div(n) for n in names), 2)
+    cost_div = round(sum(_cached_rune_price_div(n) for n in purchased_names), 2)
     return names, mod_lines, cost_div
 
 
@@ -511,6 +666,8 @@ def _apply_virtual_optimizations(
     current_anoint: str | None,
     engine: Any,
     *,
+    carry_runes: list[str] | None = None,
+    goal: dict[str, Any] | None = None,
     assume_max_quality: bool = True,
     assume_max_sockets: bool = True,
     assume_auto_runes: bool = True,
@@ -519,6 +676,7 @@ def _apply_virtual_optimizations(
     item = raw_entry.get("item") if isinstance(raw_entry.get("item"), dict) else {}
     listed_q = _extract_quality_int(item)
     listed_s = _extract_socket_count(item)
+    listed_rune_mods = _clean_mod_list(item.get("runeMods"))
 
     override_q: int | None = None
     override_s: int | None = None
@@ -545,7 +703,7 @@ def _apply_virtual_optimizations(
                 if eff_s > listed_s:
                     override_s = eff_s
                 runes_added, override_rune_mods, rune_cost_div = _choose_virtual_runes(
-                    slot_name, eff_s, raw_eval, focus
+                    slot_name, eff_s, raw_eval, focus, carry_runes=carry_runes
                 )
                 if runes_added:
                     applied_labels.append("Runes")
@@ -566,6 +724,28 @@ def _apply_virtual_optimizations(
         if resimmed:
             final_eval = resimmed
 
+    # Never overwrite a listing's own socketed runes with strictly worse virtual runes
+    if listed_rune_mods and override_rune_mods is not None:
+        keep_text = listing_to_pob_text(
+            raw_entry,
+            override_quality=override_q,
+            override_sockets=listed_s if listed_s > 0 else None,
+            override_rune_mods=None,
+            add_anoint=anoint_added,
+        )
+        keep_eval = (
+            evaluate_listing_in_pob(build_xml, slot_name, raw_entry, engine, pob_text_override=keep_text)
+            if (override_q is not None or anoint_added)
+            else raw_eval
+        )
+        if keep_eval and _rank_key(final_eval, focus, goal) < _rank_key(keep_eval, focus, goal):
+            final_eval = keep_eval
+            final_pob_text = keep_text
+            runes_added = []
+            rune_cost_div = 0.0
+            override_s = None
+            applied_labels = [lbl for lbl in applied_labels if lbl != "Runes"]
+
     edits = {
         "quality_from": listed_q,
         "quality_to": override_q if override_q is not None else listed_q,
@@ -580,17 +760,71 @@ def _apply_virtual_optimizations(
 
 
 def _parse_goal_context(goal_context: str | None) -> dict[str, Any]:
-    text = (goal_context or "").strip().lower()
-    if not text:
-        return {"keep_res": False, "prefer_offense": False, "prefer_defence": False, "keywords": []}
+    raw_text = (goal_context or "").strip().lower()
+    if not raw_text:
+        return {
+            "keep_res": False,
+            "keep_dps": False,
+            "prefer_offense": False,
+            "prefer_defence": False,
+            "wants_evasion": False,
+            "wants_deflection": False,
+            "wants_es": False,
+            "wants_life": False,
+            "wants_armour": False,
+            "wants_spirit": False,
+            "wants_speed": False,
+            "wants_crit": False,
+            "keywords": [],
+        }
+
+    # Normalize common synonyms/typos (e.g. "flection" -> "deflection", "armor" -> "armour")
+    text = f" {raw_text} "
+    text = re.sub(r"\bflection\b", "deflection", text)
+    text = re.sub(r"\bdeflect\b", "deflection", text)
+    text = re.sub(r"\bevade\b", "evasion", text)
+    text = re.sub(r"\barmor\b", "armour", text)
+    text = text.replace(" es ", " energy shield ")
+    text = re.sub(r"\bdots?\b", "poison", text)
+
     keep_res = any(k in text for k in ("keep res", "cap res", "capped", "resist", "ele res", "chaos res"))
-    prefer_offense = any(k in text for k in ("boss", "dps", "damage", "burst", "kill speed"))
-    prefer_defence = any(k in text for k in ("tank", "survive", "ehp", "defen", "hardcore", "no die", "stop dying"))
+    wants_evasion = "evasion" in text
+    wants_deflection = "deflection" in text
+    wants_es = "energy shield" in text
+    wants_life = bool(re.search(r"\b(life|hp)\b", text))
+    wants_armour = "armour" in text
+    wants_spirit = "spirit" in text
+    wants_speed = any(k in text for k in ("movement speed", "move speed", "faster", "zoom"))
+    wants_crit = "crit" in text
+    prefer_defence = any(
+        k in text
+        for k in (
+            "tank", "survive", "ehp", "defen", "hardcore", "no die", "stop dying",
+            "evasion", "deflection", "energy shield", "armour", "block", "more life", "more hp",
+        )
+    )
+    has_maintain = any(k in text for k in ("maintain", "keep", "without losing", "dont lose", "don't lose"))
+    has_dmg_term = any(k in text for k in ("dps", "damage", "poison"))
+    keep_dps = has_maintain and has_dmg_term
+    explicit_offense = bool(
+        re.search(r"\b(more dps|max dps|boss dps|more damage|higher dps|burst|kill speed)\b", text)
+    )
+    prefer_offense = explicit_offense or (has_dmg_term and not keep_dps and not prefer_defence)
+
     keywords = [kw for kw in _GOAL_MOD_KEYWORDS if kw in text]
     return {
         "keep_res": keep_res,
+        "keep_dps": keep_dps,
         "prefer_offense": prefer_offense,
         "prefer_defence": prefer_defence,
+        "wants_evasion": wants_evasion,
+        "wants_deflection": wants_deflection,
+        "wants_es": wants_es,
+        "wants_life": wants_life,
+        "wants_armour": wants_armour,
+        "wants_spirit": wants_spirit,
+        "wants_speed": wants_speed,
+        "wants_crit": wants_crit,
         "keywords": keywords,
     }
 
@@ -609,29 +843,59 @@ def _res_penalty(item: dict[str, Any]) -> int:
 def _rank_key(item: dict[str, Any], focus: str, goal: dict[str, Any] | None = None) -> tuple[Any, ...]:
     dps = float(item.get("dps_pct") or 0.0)
     ehp = float(item.get("ehp_pct") or 0.0)
+    changes = item.get("changes") or {}
+    eva_delta = float(changes.get("evasion") or 0.0) if isinstance(changes, dict) else 0.0
+    deflect_delta = float(changes.get("deflect_chance") or 0.0) if isinstance(changes, dict) else 0.0
     no_attr_break = 0 if item.get("attributes_short") else 1
     res_ok = _res_penalty(item) if (goal and goal.get("keep_res")) else 1
+    dps_ok = 0 if (goal and goal.get("keep_dps") and dps < -5.0) else 1
+
     effective_focus = focus
     if goal and focus == "balanced":
-        if goal.get("prefer_offense") and not goal.get("prefer_defence"):
-            effective_focus = "offense"
-        elif goal.get("prefer_defence") and not goal.get("prefer_offense"):
+        if goal.get("prefer_defence") and not goal.get("prefer_offense"):
             effective_focus = "defence"
+        elif goal.get("prefer_offense") and not goal.get("prefer_defence"):
+            effective_focus = "offense"
+
     if effective_focus == "offense":
         return (round(dps, 2), res_ok, no_attr_break, round(ehp, 2))
     if effective_focus == "defence":
-        return (round(ehp, 2), res_ok, no_attr_break, round(dps, 2))
-    return (round(dps + ehp, 2), res_ok, no_attr_break, round(dps, 2))
+        bonus = 0.0
+        if goal:
+            if goal.get("wants_evasion"):
+                bonus += eva_delta / 400.0
+            if goal.get("wants_deflection"):
+                bonus += deflect_delta * 1.5
+            if goal.get("wants_es"):
+                bonus += float(changes.get("energy_shield") or 0.0) / 150.0 if isinstance(changes, dict) else 0.0
+            if goal.get("wants_speed"):
+                bonus += float(changes.get("movement_speed") or 0.0) * 0.5 if isinstance(changes, dict) else 0.0
+        return (dps_ok, round(ehp + bonus, 2), res_ok, no_attr_break, round(deflect_delta, 1), round(eva_delta, 0), round(dps, 2))
+    bonus = 0.0
+    if goal and isinstance(changes, dict):
+        if goal.get("wants_es"):
+            bonus += float(changes.get("energy_shield") or 0.0) / 150.0
+        if goal.get("wants_speed"):
+            bonus += float(changes.get("movement_speed") or 0.0) * 0.5
+    return (dps_ok, round(dps + ehp + bonus, 2), res_ok, no_attr_break, round(dps, 2))
 
 
 def _build_why_summary(eval_row: dict[str, Any], price_text: str, goal: dict[str, Any] | None = None) -> str:
     parts: list[str] = []
     dps_pct = eval_row.get("dps_pct")
     ehp_pct = eval_row.get("ehp_pct")
+    changes = eval_row.get("changes") or {}
     if isinstance(dps_pct, (int, float)) and dps_pct != 0:
         parts.append(f"{dps_pct:+.1f}% DPS")
     if isinstance(ehp_pct, (int, float)) and ehp_pct != 0:
         parts.append(f"{ehp_pct:+.1f}% EHP")
+    if isinstance(changes, dict):
+        eva = changes.get("evasion")
+        defl = changes.get("deflect_chance")
+        if isinstance(eva, (int, float)) and abs(eva) >= 200:
+            parts.append(f"{int(round(eva)):+,} Eva")
+        if isinstance(defl, (int, float)) and abs(defl) >= 2:
+            parts.append(f"{defl:+.0f}% Deflect")
     core = ", ".join(parts) if parts else "Lateral stats"
     summary = f"{core} at {price_text}" if price_text else core
     short = eval_row.get("attributes_short")
@@ -807,6 +1071,10 @@ async def rank_live_listings(
     goal_context: str | None = None,
     staged_items: list[dict[str, str]] | None = None,
     required_stats: list[str] | None = None,
+    base_type: str | None = None,
+    min_evasion: int | None = None,
+    min_energy_shield: int | None = None,
+    min_armour: int | None = None,
     assume_max_quality: bool = True,
     assume_max_sockets: bool = True,
     assume_auto_runes: bool = True,
@@ -824,15 +1092,26 @@ async def rank_live_listings(
         )
 
     current_anoint = _current_amulet_anoint(working_xml) if slot_name == "Amulet" else None
+    carry_runes = _current_slot_special_runes(working_xml, slot_name)
     goal = _parse_goal_context(goal_context)
     norm_focus = focus if focus in ("balanced", "offense", "defence") else "balanced"
+    effective_focus = norm_focus
+    if norm_focus == "balanced":
+        if goal.get("prefer_defence") and not goal.get("prefer_offense"):
+            effective_focus = "defence"
+        elif goal.get("prefer_offense") and not goal.get("prefer_defence"):
+            effective_focus = "offense"
     wait_budget = 25.0 if max_listings > 10 else 15.0
     fetched: dict[str, Any] | None = None
 
     clean_required = [str(s).strip() for s in (required_stats or []) if str(s).strip()]
+    clean_base = (base_type or "").strip() or None
+    has_explicit_filters = bool(
+        clean_required or clean_base or min_evasion or min_energy_shield or min_armour or goal["keywords"]
+    )
 
-    # 1. Prefer item_upgrades' roll-minimum trade_spec with smart slot sorting (skip if explicit required_stats).
-    upgrade_spec = None if clean_required else await asyncio.to_thread(_upgrade_trade_spec, working_xml, slot_name, engine)
+    # 1. Prefer item_upgrades' roll-minimum trade_spec ONLY when there are no explicit goal/AI filters.
+    upgrade_spec = None if has_explicit_filters else await asyncio.to_thread(_upgrade_trade_spec, working_xml, slot_name, engine)
     if upgrade_spec:
         upgrade_spec.pop("weighted_sum", None)
         upgrade_spec["max_price"] = max_price
@@ -858,7 +1137,7 @@ async def rank_live_listings(
         if fetched.get("ok") and not (fetched.get("listings") or []):
             fetched = None
 
-    # 2. Fall back to login-free PoB2-weighed stat-ID `count` query (or required_stats Partner Deficit Fix).
+    # 2. Goal-aware & AI-plan-aware login-free PoB2-weighed query.
     if fetched is None:
         filters, code = await asyncio.to_thread(_weigh, working_xml, slot_name, max_level)
         if not filters:
@@ -879,9 +1158,9 @@ async def rank_live_listings(
         if len(defence_mods) < 3:
             defence_mods = defence_mods + [m for m in all_mods if m not in defence_mods]
 
-        if norm_focus == "offense":
+        if effective_focus == "offense":
             picked_mods = offense_mods
-        elif norm_focus == "defence":
+        elif effective_focus == "defence":
             picked_mods = defence_mods
         else:
             picked_mods = all_mods
@@ -904,6 +1183,15 @@ async def rank_live_listings(
             if len(stat_ids) >= (3 if clean_required else 5):
                 break
 
+        # Auto-inject Deflection conversion suffix when user asks for Deflection on eligible slots
+        auto_required = list(clean_required)
+        if (
+            goal.get("wants_deflection")
+            and slot_name in ("Body Armour", "Boots", "Weapon 2")
+            and not any("deflection" in s.lower() for s in auto_required)
+        ):
+            auto_required.append("Gain Deflection Rating equal to #% of Evasion Rating")
+
         is_weapon = _is_weapon_category(filters.get("category"), slot_name)
         base_spec: dict[str, Any] = {
             "category": filters["category"],
@@ -918,26 +1206,53 @@ async def rank_live_listings(
             base_spec["league"] = league
         if max_level:
             base_spec["max_level"] = max_level
-        if clean_required:
-            base_spec["required_stats"] = clean_required
+        if clean_base:
+            base_spec["base_type"] = clean_base
+        if min_evasion:
+            base_spec["min_evasion"] = int(min_evasion)
+        if min_energy_shield:
+            base_spec["min_energy_shield"] = int(min_energy_shield)
+        if min_armour:
+            base_spec["min_armour"] = int(min_armour)
 
         min_matches = min(3, max(1, len(stat_ids) - 1)) if stat_ids else 1
         spec = {**base_spec}
-        if stat_ids and not clean_required:
+        if auto_required:
+            spec["required_stats"] = auto_required
+            if stat_ids:
+                spec["stats"] = stat_ids
+                spec["min_matches"] = 1
+        elif stat_ids:
             spec["stats"] = stat_ids
             spec["min_matches"] = min_matches
-        elif stat_ids and clean_required:
-            spec["stats"] = stat_ids
-            spec["min_matches"] = 1
 
         fetched = await fetch_trade_listings(spec, max_listings=max_listings, max_wait_s=wait_budget)
-        if fetched.get("ok") and not (fetched.get("listings") or []) and stat_ids:
+
+        # Progressive relaxation when narrow AI/goal filters return 0 listings
+        if fetched.get("ok") and not (fetched.get("listings") or []):
+            relaxed_spec = dict(spec)
+            if "base_type" in relaxed_spec:
+                relaxed_spec.pop("base_type", None)
+                fetched = await fetch_trade_listings(relaxed_spec, max_listings=max_listings, max_wait_s=wait_budget)
+        if fetched.get("ok") and not (fetched.get("listings") or []):
+            relaxed_spec = dict(base_spec)
+            relaxed_spec.pop("base_type", None)
+            for mk in ("min_evasion", "min_energy_shield", "min_armour"):
+                if mk in relaxed_spec:
+                    relaxed_spec[mk] = max(1, int(relaxed_spec[mk] // 2))
             if clean_required:
-                # Retry requiring only the exact deficit stats
-                fetched = await fetch_trade_listings(base_spec, max_listings=max_listings, max_wait_s=wait_budget)
-            elif min_matches > 1:
-                retry_spec = {**base_spec, "stats": stat_ids, "min_matches": min_matches - 1}
-                fetched = await fetch_trade_listings(retry_spec, max_listings=max_listings, max_wait_s=wait_budget)
+                relaxed_spec["required_stats"] = clean_required
+            elif stat_ids and min_matches > 1:
+                relaxed_spec["stats"] = stat_ids
+                relaxed_spec["min_matches"] = min_matches - 1
+            fetched = await fetch_trade_listings(relaxed_spec, max_listings=max_listings, max_wait_s=wait_budget)
+        if fetched.get("ok") and not (fetched.get("listings") or []) and auto_required != clean_required:
+            final_spec = dict(base_spec)
+            final_spec.pop("base_type", None)
+            if stat_ids:
+                final_spec["stats"] = stat_ids
+                final_spec["min_matches"] = 1
+            fetched = await fetch_trade_listings(final_spec, max_listings=max_listings, max_wait_s=wait_budget)
 
     if not fetched.get("ok"):
         return fetched
@@ -964,10 +1279,12 @@ async def rank_live_listings(
                 entry,
                 raw_eval,
                 slot_name,
-                norm_focus,
+                effective_focus,
                 summary["craft_rules"],
                 current_anoint,
                 engine,
+                carry_runes=carry_runes,
+                goal=goal,
                 assume_max_quality=assume_max_quality,
                 assume_max_sockets=assume_max_sockets,
                 assume_auto_runes=assume_auto_runes,

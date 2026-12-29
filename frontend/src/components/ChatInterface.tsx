@@ -51,6 +51,7 @@ import {
   CharacterMemory,
   ChatComparison,
   ClientLogState,
+  ComparePlan,
   MobalyticsBuild,
   ModelMode,
   ParsedPoEItem,
@@ -139,6 +140,7 @@ interface UIMessage {
   sources?: SourceCitation[];
   comparisons?: ChatComparison[];
   passivePlan?: PassivePlan | null;
+  comparePlan?: ComparePlan | null;
   isStreaming?: boolean;
   error?: string;
   /** No answer because the CLI has no Google account: offers the sign-in instead of the error */
@@ -153,6 +155,7 @@ function toUIMessage(m: StoredMessage): UIMessage {
     sources: m.sources || [],
     comparisons: m.comparisons || [],
     passivePlan: m.passive_plan,
+    comparePlan: m.compare_plan,
     statuses: m.statuses || [],
   };
 }
@@ -668,6 +671,7 @@ export default function ChatInterface() {
     listings: RankedLiveListing[];
     selectedId?: string;
   } | null>(null);
+  const [activeComparePlan, setActiveComparePlan] = useState<ComparePlan | null>(null);
   const [loadedLayout, setLoadedLayout] = useState<{ key: string; data: TreeLayoutData } | null>(null);
   const [hoveredPassive, setHoveredPassive] = useState<PassiveNodeHighlight | null>(null);
   const passiveRespec = usePassiveRespec(activeSessionId);
@@ -943,9 +947,10 @@ export default function ChatInterface() {
       setAttachedElements([]);
       setAttachedImages([]);
       setImageNotice(null);
-      setMessages(
-        (detail.messages || []).map(toUIMessage)
-      );
+      const loadedMsgs = (detail.messages || []).map(toUIMessage);
+      setMessages(loadedMsgs);
+      const latestCompare = [...loadedMsgs].reverse().find((m) => m.comparePlan)?.comparePlan ?? null;
+      setActiveComparePlan(latestCompare);
       setVisibleCount(MESSAGE_WINDOW_SIZE);
     } catch {
       // Yoksay
@@ -1536,6 +1541,10 @@ export default function ChatInterface() {
               }
               if (event.type === "passive_plan") {
                 return { ...msg, passivePlan: event.plan };
+              }
+              if (event.type === "compare_plan") {
+                setActiveComparePlan(event.plan);
+                return { ...msg, comparePlan: event.plan };
               }
               if (event.type === "citations") {
                 return { ...msg, sources: event.sources };
@@ -2326,6 +2335,8 @@ export default function ChatInterface() {
                 initialSlot={compareSeed?.slot}
                 initialListings={compareSeed?.listings}
                 initialSelectedId={compareSeed?.selectedId}
+                aiPlan={activeComparePlan}
+                onClearAiPlan={() => setActiveComparePlan(null)}
               />
             ) : workspaceTab === "craft" ? (
               <CraftingPanel
@@ -2977,6 +2988,43 @@ export default function ChatInterface() {
 
                       {msg.passivePlan && (
                         <PassivePlanSummary plan={msg.passivePlan} onShow={showPlanOnTree} />
+                      )}
+
+                      {msg.comparePlan && msg.comparePlan.slots.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#5b408c] bg-[#161124] px-3 py-2 text-xs">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1 font-semibold text-[#e9d5ff]">
+                                <Sparkles className="h-3.5 w-3.5 text-[#a78bfa]" />
+                                {msg.comparePlan.title}
+                              </span>
+                              <span className="rounded bg-[#251b38] px-1.5 py-0.5 font-mono text-[10px] text-[#c4b5fd]">
+                                {msg.comparePlan.total_budget} {msg.comparePlan.currency === "divine" ? "div" : msg.comparePlan.currency === "exalted" ? "ex" : "chaos"}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {msg.comparePlan.slots.map((ps) => (
+                                <span
+                                  key={ps.slot}
+                                  className="rounded border border-[#382b52] bg-[#100c1a] px-1.5 py-0.5 font-mono text-[10px] text-[#c4b5fd]"
+                                >
+                                  {ps.slot} ({ps.budget}{ps.currency === "divine" ? "d" : ps.currency === "exalted" ? "ex" : "c"})
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveComparePlan(msg.comparePlan ?? null);
+                              setBuildStageOpen(true);
+                              setWorkspaceTab("compare");
+                            }}
+                            className="shrink-0 rounded-md bg-[#7c3aed] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#8b5cf6]"
+                          >
+                            Open in Gear Compare
+                          </button>
+                        </div>
                       )}
 
                       {msg.signIn && (

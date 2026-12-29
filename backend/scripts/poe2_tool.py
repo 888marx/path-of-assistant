@@ -292,6 +292,19 @@ def main() -> None:
     p_eq.add_argument("--slot", default=None, help="Only when the item fits two slots: left / right (ring)")
     p_eq.add_argument("--api", default=None, help="Path of Assistant server address (default http://127.0.0.1:8765)")
 
+    p_cp = sub.add_parser(
+        "push-compare-plan",
+        help="Send a structured multi-slot upgrade plan straight into the Gear Compare tab",
+    )
+    p_cp.add_argument("--session", required=True, help="Session id of the chat")
+    p_cp.add_argument("--title", default="AI Upgrade Plan", help="Short plan title")
+    p_cp.add_argument("--goal", default="", help="Goal / context string for the Compare tab")
+    p_cp.add_argument("--budget", type=float, required=True, help="Total budget")
+    p_cp.add_argument("--currency", default="divine", choices=["divine", "exalted", "chaos"])
+    p_cp.add_argument("--focus", default="balanced", choices=["balanced", "offense", "defence"])
+    p_cp.add_argument("--slots-json", required=True, help="JSON array of per-slot target objects")
+    p_cp.add_argument("--api", default=None, help="Path of Assistant server address (default http://127.0.0.1:8765)")
+
     p_cr = sub.add_parser(
         "currency-rates",
         help="Live PoE 2 economy prices from poe.ninja (all 24 General, Equipment & Atlas categories)",
@@ -489,6 +502,34 @@ def main() -> None:
         )
     elif args.cmd == "equip-compared":
         out = equip_last_compared(args.session, slot=args.slot, api_base=args.api)
+    elif args.cmd == "push-compare-plan":
+        import urllib.request
+        base_api = (args.api or "http://127.0.0.1:8765").rstrip("/")
+        try:
+            slots_parsed = json.loads(args.slots_json)
+        except Exception as exc:
+            out = {"ok": False, "error": "invalid_slots_json", "message": str(exc)}
+        else:
+            payload = {
+                "session_id": args.session,
+                "title": args.title,
+                "goal_context": args.goal,
+                "total_budget": args.budget,
+                "currency": args.currency,
+                "focus": args.focus,
+                "slots": slots_parsed if isinstance(slots_parsed, list) else [],
+            }
+            req = urllib.request.Request(
+                f"{base_api}/api/compare-plan",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    out = json.loads(resp.read().decode("utf-8"))
+            except Exception as exc:
+                out = {"ok": False, "error": "compare_plan_failed", "message": str(exc)}
     elif args.cmd == "currency-rates":
         if args.all_categories or args.type == "All":
             if not args.query:

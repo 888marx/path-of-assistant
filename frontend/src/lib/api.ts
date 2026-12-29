@@ -87,6 +87,30 @@ export interface ChatComparison {
   comparison: OverlayComparisonResult;
 }
 
+export interface ComparePlanSlot {
+  slot: string;
+  paperdoll_slot: string;
+  budget: number;
+  currency: "exalted" | "divine" | "chaos";
+  focus?: "balanced" | "offense" | "defence" | null;
+  base_type?: string | null;
+  min_evasion?: number | null;
+  min_energy_shield?: number | null;
+  min_armour?: number | null;
+  required_stats: string[];
+  preferred_mods: string[];
+  note: string;
+}
+
+export interface ComparePlan {
+  title: string;
+  goal_context: string;
+  total_budget: number;
+  currency: "exalted" | "divine" | "chaos";
+  focus: "balanced" | "offense" | "defence";
+  slots: ComparePlanSlot[];
+}
+
 export interface StoredMessage {
   id: string;
   role: "user" | "assistant";
@@ -94,6 +118,7 @@ export interface StoredMessage {
   sources: SourceCitation[];
   comparisons?: ChatComparison[];
   passive_plan?: PassivePlan | null;
+  compare_plan?: ComparePlan | null;
   statuses?: string[];
   created_at: number;
 }
@@ -361,6 +386,8 @@ export type StreamEvent =
   | { type: "comparisons"; comparisons: ChatComparison[] }
   /** The assistant used the respec helper for this answer */
   | { type: "passive_plan"; plan: PassivePlan }
+  /** The assistant pushed a multi-slot Gear Compare plan */
+  | { type: "compare_plan"; plan: ComparePlan }
   | { type: "session_updated"; session: SessionSummary }
   /** The assistant equipped the compared item during this turn: the session build changed. */
   | {
@@ -1959,6 +1986,10 @@ export async function rankLiveTradeListings(payload: {
   goal_context?: string | null;
   staged_items?: StagedLoadoutItem[];
   required_stats?: string[];
+  base_type?: string | null;
+  min_evasion?: number | null;
+  min_energy_shield?: number | null;
+  min_armour?: number | null;
   assume_max_quality?: boolean;
   assume_max_sockets?: boolean;
   assume_auto_runes?: boolean;

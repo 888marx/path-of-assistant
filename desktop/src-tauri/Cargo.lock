@@ -2479,7 +2479,7 @@ dependencies = [
 
 [[package]]
 name = "path-of-assistant"
-version = "1.14.4"
+version = "1.15.0"
 dependencies = [
  "axum",
  "fastrand",

@@ -240,3 +240,87 @@ def test_pre_v1153_guide_without_passives_key_emits_reupload_caveat():
     }
     _, meta = build_guide_pob_xml(old_guide, stage_idx=0, level=91)
     assert any("re-upload" in c.lower() for c in meta["caveats"])
+
+
+def test_poisonburst_emits_stat_set_index_child_elements():
+    raw = {
+        "name": "Poisonburst Cloud Test",
+        "ascendancy": "Monk3",
+        "passives": [{"id": "55", "level_interval": [0, 100], "weapon_set": 0}],
+        "skills": [
+            {
+                "id": "Metadata/Items/Gems/SkillGemPoisonburstArrow",
+                "support_skills": [
+                    {"id": "Metadata/Items/Gems/SupportGemDeadlyPoisonTwo"},
+                ],
+            }
+        ],
+        "inventory_slots": [
+            {"inventory_id": "Weapon1", "additional_text": "Fanatic Bow\n1. +2 to Level of all Attack Skills"}
+        ],
+    }
+    guide = parse_guide("pb.build", json.dumps(raw).encode())
+    xml_text, _ = build_guide_pob_xml(guide, stage_idx=0, level=91)
+    root = ET.fromstring(xml_text)
+    gem = root.find(".//Gem[@nameSpec='Poisonburst Arrow']")
+    assert gem is not None
+    assert "statSetIndex" not in gem.attrib
+    ss = gem.find("StatSetIndex")
+    ssc = gem.find("StatSetCalcsIndex")
+    assert ss is not None and ss.attrib == {"grantedEffect": "PoisonBurstArrowPlayer", "index": "2"}
+    assert ssc is not None and ssc.attrib == {"grantedEffect": "PoisonBurstArrowPlayer", "index": "2"}
+
+
+def test_rebalance_attribute_overrides_moves_surplus_nodes_to_deficits():
+    from app.guide_pob import _rebalance_attribute_overrides
+
+    dex_ids = [str(100 + i) for i in range(25)]
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<PathOfBuilding2><Tree><Spec>"
+        "<Overrides>"
+        f'<AttributeOverride dexNodes="{",".join(dex_ids)}" intNodes="200" strNodes="" />'
+        "</Overrides></Spec></Tree></PathOfBuilding2>"
+    )
+    raw_stats = {"Str": 0, "ReqStr": 65, "Dex": 250, "ReqDex": 160, "Int": 85, "ReqInt": 155}
+    out = _rebalance_attribute_overrides(xml, raw_stats)
+    assert out is not None
+    ao = ET.fromstring(out).find("./Tree/Spec/Overrides/AttributeOverride")
+    assert ao is not None
+    new_str = [x for x in ao.attrib["strNodes"].split(",") if x]
+    new_int = [x for x in ao.attrib["intNodes"].split(",") if x]
+    new_dex = [x for x in ao.attrib["dexNodes"].split(",") if x]
+    # 18 surplus Dex nodes moved (90 pts); donor stays >= ReqDex (250 - 90 = 160)
+    assert len(new_str) + len(new_int) - 1 == 18
+    assert len(new_dex) == 7
+    assert len(new_str) >= 1
+
+
+@pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
+def test_simulate_poisonburst_arrow_reports_poison_dps():
+    raw = {
+        "name": "Poisonburst Live",
+        "ascendancy": "Monk3",
+        "passives": [{"id": "55", "level_interval": [0, 100], "weapon_set": 0}],
+        "skills": [
+            {
+                "id": "Metadata/Items/Gems/SkillGemPoisonburstArrow",
+                "support_skills": [
+                    {"id": "Metadata/Items/Gems/SupportGemDeadlyPoisonTwo"},
+                ],
+            }
+        ],
+        "inventory_slots": [
+            {
+                "inventory_id": "Weapon1",
+                "additional_text": "Fanatic Bow\n1. 165% increased Physical Damage\n2. Adds 21 to 36 Physical Damage",
+            }
+        ],
+    }
+    guide = parse_guide("pb_live.build", json.dumps(raw).encode())
+    try:
+        res = simulate_guide_stage(guide, pob_engine, stage_idx=0, level=91)
+    finally:
+        pob_engine.shutdown()
+    assert res["pob_simulated"] is True
+    assert float((res["stats"].get("raw") or {}).get("PoisonDPS") or 0) > 0

@@ -737,12 +737,13 @@ def build_guide_pob_xml(
                     attrs["skillId"] = info["grantedEffectId"]
                 if info.get("variantId"):
                     attrs["variantId"] = info["variantId"]
-                if is_main and use_poison_statset:
-                    add_ss = str(info.get("additionalStatSet1") or "").lower()
-                    if "cloud" in add_ss or "burst" in add_ss:
-                        attrs["statSetIndex"] = "2"
-                        attrs["statSetIndexCalcs"] = "2"
-            ET.SubElement(group_el, "Gem", attrs)
+            gem_el = ET.SubElement(group_el, "Gem", attrs)
+            if is_main and use_poison_statset and info and info.get("grantedEffectId"):
+                add_ss = str(info.get("additionalStatSet1") or "").lower()
+                if "cloud" in add_ss or "burst" in add_ss:
+                    ge_id = str(info["grantedEffectId"])
+                    ET.SubElement(gem_el, "StatSetIndex", {"grantedEffect": ge_id, "index": "2"})
+                    ET.SubElement(gem_el, "StatSetCalcsIndex", {"grantedEffect": ge_id, "index": "2"})
 
     # Items
     items_el = ET.SubElement(root, "Items", {"activeItemSet": "1"})
@@ -821,6 +822,64 @@ def build_guide_pob_xml(
     return xml_text, meta
 
 
+def _rebalance_attribute_overrides(xml_text: str, raw_stats: dict[str, Any]) -> str | None:
+    """Reallocate surplus PoE 2 travel Attribute nodes (+5 each) to cover Str/Dex/Int deficits without dropping donors below Req*."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    ao = root.find("./Tree/Spec/Overrides/AttributeOverride")
+    if ao is None:
+        return None
+
+    def _num(key: str) -> float:
+        try:
+            return float(raw_stats.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    attr_keys = {
+        "str": ("Str", "ReqStr", "strNodes"),
+        "dex": ("Dex", "ReqDex", "dexNodes"),
+        "int": ("Int", "ReqInt", "intNodes"),
+    }
+    cur = {k: _num(ck) for k, (ck, _, _) in attr_keys.items()}
+    req = {k: _num(rk) for k, (_, rk, _) in attr_keys.items()}
+    nodes: dict[str, list[str]] = {
+        k: [n.strip() for n in (ao.attrib.get(xml_attr) or "").split(",") if n.strip().isdigit()]
+        for k, (_, _, xml_attr) in attr_keys.items()
+    }
+
+    moved = 0
+    while True:
+        deficits = sorted(
+            ((req[k] - cur[k], k) for k in attr_keys if cur[k] < req[k]),
+            reverse=True,
+        )
+        if not deficits:
+            break
+        _, target = deficits[0]
+        donors = sorted(
+            ((cur[k] - req[k], k) for k in attr_keys if k != target and (cur[k] - req[k]) >= 5.0 and nodes[k]),
+            reverse=True,
+        )
+        if not donors:
+            break
+        _, donor = donors[0]
+        moved_id = nodes[donor].pop()
+        nodes[target].append(moved_id)
+        cur[donor] -= 5.0
+        cur[target] += 5.0
+        moved += 1
+
+    if moved == 0:
+        return None
+
+    for k, (_, _, xml_attr) in attr_keys.items():
+        ao.attrib[xml_attr] = ",".join(sorted(set(nodes[k]), key=int))
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
+
+
 def simulate_guide_stage(
     guide: dict[str, Any],
     engine: Any,
@@ -853,6 +912,27 @@ def simulate_guide_stage(
                 main_skill = str(picked.get("skill") or "")
             parsed = parse_pob_xml(final_xml)
             stats = parsed.get("pob_stats") or {}
+
+            # 2-pass attribute travel node rebalance if Str/Dex/Int fall short while another attribute has surplus nodes.
+            rebalanced = _rebalance_attribute_overrides(final_xml, stats.get("raw") or {})
+            if rebalanced:
+                re_calc = engine.save_calculated_xml(rebalanced)
+                if re_calc:
+                    final_xml = re_calc
+                    parsed = parse_pob_xml(final_xml)
+                    stats = parsed.get("pob_stats") or stats
+                    raw_after = stats.get("raw") or {}
+                    short = [
+                        f"{lbl} {int(raw_after.get(ck) or 0)}/{int(raw_after.get(rk) or 0)}"
+                        for lbl, ck, rk in (("Str", "Str", "ReqStr"), ("Dex", "Dex", "ReqDex"), ("Int", "Int", "ReqInt"))
+                        if float(raw_after.get(ck) or 0) < float(raw_after.get(rk) or 0)
+                    ]
+                    if short:
+                        meta["caveats"].append(
+                            f"Attributes still slightly short after rebalancing travel nodes ({', '.join(short)}) — "
+                            "missing Str/Int/Dex rolls likely come from jewels, runes, or exact tree node choices."
+                        )
+
             if not main_skill:
                 variants = parsed.get("variants") or []
                 v0_skills = variants[0].get("skills") if variants else []

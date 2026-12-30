@@ -1,6 +1,6 @@
 [package]
 name = "path-of-assistant"
-version = "1.15.3"
+version = "1.15.4"
 description = "Path of Assistant native desktop shell (Tauri v2)"
 authors = ["888marx"]
 edition = "2021"

@@ -322,7 +322,7 @@ class PoeAccount:
         self._store = TokenStore()
         self._store.load()
         self._lock = threading.Lock()
-        self._client = httpx.Client(timeout=20.0, headers={"User-Agent": "PathOfAssistant/1.15.3"})
+        self._client = httpx.Client(timeout=20.0, headers={"User-Agent": "PathOfAssistant/1.15.4"})
         self._flow: LoginFlow | None = None
         self._last_login_error: str | None = None
         self._last_call: dict[str, float] = {}

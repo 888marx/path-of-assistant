@@ -3491,6 +3491,26 @@ def _equip_tool_wanted(session_id: str | None, latest_user_text: str) -> bool:
         return False
 
 
+def _format_guide_simulate_tool_block(session_id: str, api_base_url: str | None) -> str:
+    """Prompt block allowing the AI to simulate an attached .build/.zip guide in PoB2 and export a share code."""
+    command = f"{_python_for_shell()} scripts/poe2_tool.py simulate-guide --session {session_id}"
+    if api_base_url:
+        command += f" --api {api_base_url}"
+    return (
+        "### GUIDE SIMULATION & PoB2 CODE TOOL\n"
+        "The user attached a build guide (`.build` / `.zip` / URL). Uploaded `.build` files can include the full "
+        "passive tree, ascendancy, skills, gear targets, and source link. You CAN synthesize a full Path of Building 2 "
+        "setup, simulate its stats in headless PoB2, diff its passive tree against the loaded character, and export a "
+        "copy-pasteable `pob_code`.\n"
+        "NEVER claim there is no tree or that you cannot create a PoB2 setup/code from the guide without running this first:\n"
+        f"`{command}` (optional: `--stage <index> --level <1-100>`)\n"
+        "- Present the side-by-side PoB2 stats comparison (`stats` vs `current_stats`), highlight key passive differences "
+        "from `passive_diff` (`missing_keystones`, `missing_notables`, `extra_keystones`), and include the returned "
+        "`pob_code` inside a fenced code block so the user can import it directly into Path of Building 2.\n"
+        "- Always state `meta.caveats` honestly (exact tree/skills/uniques vs mid-endgame estimated rolls for rare priority slots)."
+    )
+
+
 def _format_compare_plan_tool_block(session_id: str, api_base_url: str | None) -> str:
     """Prompt block allowing the AI to push a structured upgrade plan straight into the Gear Compare tab."""
     command = f"{_python_for_shell()} scripts/poe2_tool.py push-compare-plan --session {session_id}"
@@ -3824,6 +3844,9 @@ async def _answer_chat_turn(
         precomputed_blocks.append(_format_compare_plan_tool_block(session_id, api_base_url))
         take_chat_result(session_id)  # left over from an answer that was stopped
         take_compare_plan(session_id)  # left over from an answer that was stopped
+
+    if active_session and session_id and guide_block:
+        precomputed_blocks.append(_format_guide_simulate_tool_block(session_id, api_base_url))
 
     upload_dir: Path | None = None
     saved_image_paths: list[str] = []

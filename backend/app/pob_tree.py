@@ -237,32 +237,45 @@ def normalize_tree(raw: dict[str, Any], version: str) -> dict[str, Any]:
             if not isinstance(cdata, dict):
                 continue
             ascs = []
+            asc_internal_ids: dict[str, str] = {}
             raw_ascs = cdata.get("ascendancies", {})
             if isinstance(raw_ascs, dict):
-                ascs = [a.get("name") for a in raw_ascs.values() if isinstance(a, dict) and a.get("name")]
+                for a in raw_ascs.values():
+                    if isinstance(a, dict) and a.get("name"):
+                        ascs.append(a["name"])
+                        if a.get("internalId"):
+                            asc_internal_ids[str(a["internalId"])] = str(a["name"])
             elif isinstance(raw_ascs, list):
-                ascs = [a.get("name") for a in raw_ascs if isinstance(a, dict) and a.get("name")]
+                for a in raw_ascs:
+                    if isinstance(a, dict) and a.get("name"):
+                        ascs.append(a["name"])
+                        if a.get("internalId"):
+                            asc_internal_ids[str(a["internalId"])] = str(a["name"])
             classes.append(
                 {
                     "index": int(idx) if str(idx).isdigit() else idx,
                     "name": cdata.get("name", ""),
                     "integerId": cdata.get("integerId"),
                     "ascendancies": ascs,
+                    **({"ascendancyInternalIds": asc_internal_ids} if asc_internal_ids else {}),
                 }
             )
     elif isinstance(raw_classes, list):
         for i, cdata in enumerate(raw_classes):
             if isinstance(cdata, dict):
-                ascs = [
-                    a.get("name")
-                    for a in (cdata.get("ascendancies") or [])
-                    if isinstance(a, dict) and a.get("name")
-                ]
+                ascs = []
+                asc_internal_ids = {}
+                for a in (cdata.get("ascendancies") or []):
+                    if isinstance(a, dict) and a.get("name"):
+                        ascs.append(a["name"])
+                        if a.get("internalId"):
+                            asc_internal_ids[str(a["internalId"])] = str(a["name"])
                 classes.append({
                     "index": i,
                     "name": cdata.get("name", ""),
                     "integerId": cdata.get("integerId"),
                     "ascendancies": ascs,
+                    **({"ascendancyInternalIds": asc_internal_ids} if asc_internal_ids else {}),
                 })
 
     raw_groups = raw.get("groups") or {}
@@ -359,6 +372,7 @@ def normalize_tree(raw: dict[str, Any], version: str) -> dict[str, Any]:
             "isMultipleChoice": bool(n.get("isMultipleChoice")),
             "isMultipleChoiceOption": bool(n.get("isMultipleChoiceOption")),
             "reminderText": n.get("reminderText") or [],
+            **({"stringId": str(n["stringId"])} if n.get("stringId") else {}),
         }
 
         if n.get("isSwitchable") and isinstance(n.get("options"), dict):

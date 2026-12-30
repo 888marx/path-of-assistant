@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, ClipboardPaste, GripVertical, Link2, Loader2, Plus, RotateCcw, Shield, Sparkles, Upload, X } from "lucide-react";
+import { BookOpen, Check, ClipboardPaste, Copy, ExternalLink, GripVertical, Link2, Loader2, Plus, RotateCcw, Shield, Sparkles, Upload, X } from "lucide-react";
 import { useI18n, useLocalizedGameTexts } from "@/lib/i18n";
 import { errorText } from "@/lib/translate";
 import {
@@ -22,6 +22,7 @@ import {
   setBuildGuideStage,
   setSquireItem,
   setSquireSkills,
+  simulateBuildGuide,
   uploadBuildGuide,
 } from "@/lib/api";
 import ItemAdvicePopover from "./ItemAdvicePopover";
@@ -390,9 +391,12 @@ export default function EquipmentPaperdoll({
   const prevSessionIdRef = useRef<string | null>(null);
   const [guide, setGuide] = useState<BuildGuide | null>(null);
   const [guideBusy, setGuideBusy] = useState(false);
+  const [guideSimBusy, setGuideSimBusy] = useState(false);
+  const [guidePobStatus, setGuidePobStatus] = useState<string | null>(null);
   const [guideUrlOpen, setGuideUrlOpen] = useState(false);
   const [guideUrlInput, setGuideUrlInput] = useState("");
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const pobStatusTimerRef = useRef<number | null>(null);
   // The weapon set the player picked; until then the one PoB2 uses, or the first with weapons
   const [pickedSet, setPickedSet] = useState<number | null>(null);
   const [view, setView] = useState<"character" | "squire">("character");
@@ -548,6 +552,7 @@ export default function EquipmentPaperdoll({
     if (!sessionId || guideBusy) return;
     setGuideBusy(true);
     setRatingError(null);
+    setGuidePobStatus(null);
     try {
       const changed = await change(sessionId);
       setGuide(changed && variantIdx > 0 ? await getBuildGuide(sessionId, variantIdx) : changed);
@@ -557,6 +562,37 @@ export default function EquipmentPaperdoll({
       setGuideBusy(false);
     }
   };
+
+  const handleCopyGuidePob = async () => {
+    if (!sessionId || !guide || guideSimBusy) return;
+    setGuideSimBusy(true);
+    setRatingError(null);
+    try {
+      const res = await simulateBuildGuide(sessionId, guide.stage);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(res.pob_code);
+      }
+      const dps = res.stats?.offence?.dps;
+      const ehp = res.stats?.defence?.ehp;
+      const summary =
+        res.pob_simulated && dps !== undefined && ehp !== undefined
+          ? `Copied PoB2 (${Math.round(dps).toLocaleString()} DPS · ${Math.round(ehp).toLocaleString()} EHP)`
+          : "Copied PoB2";
+      setGuidePobStatus(summary);
+      if (pobStatusTimerRef.current) window.clearTimeout(pobStatusTimerRef.current);
+      pobStatusTimerRef.current = window.setTimeout(() => setGuidePobStatus(null), 3500);
+    } catch (err) {
+      setRatingError(errorText("err.guide", err));
+    } finally {
+      setGuideSimBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (pobStatusTimerRef.current) window.clearTimeout(pobStatusTimerRef.current);
+    };
+  }, []);
 
   const setHovered = (item: MobalyticsItem | null, box?: DOMRect) => {
     setHoveredItem(item);
@@ -712,6 +748,37 @@ export default function EquipmentPaperdoll({
               <span className="max-w-[180px] truncate" title={guide.description || guide.name}>
                 {guide.name}
               </span>
+            )}
+            <button
+              type="button"
+              disabled={guideBusy || guideSimBusy}
+              onClick={() => void handleCopyGuidePob()}
+              title={
+                guidePobStatus ||
+                "Synthesize a PoB2 build from this guide stage, simulate it, and copy the PoB2 share code"
+              }
+              className="inline-flex items-center gap-1 rounded border border-[#3d2d5e] bg-[#181324] px-1.5 py-0.5 text-[10px] font-medium text-[#c4b5fd] transition hover:border-[#a78bfa] hover:text-[#ede9fe] disabled:opacity-50"
+            >
+              {guideSimBusy ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : guidePobStatus ? (
+                <Check className="h-3 w-3 text-[#4ade80]" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              {guidePobStatus ? guidePobStatus : "Copy PoB2"}
+            </button>
+            {guide.link && /^https?:\/\//i.test(guide.link) && (
+              <a
+                href={guide.link}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`Open source guide: ${guide.link}`}
+                aria-label="Open source guide"
+                className="text-[#a78bfa] hover:text-[#ede9fe]"
+              >
+                <ExternalLink className="h-3 w-3" />
+              </a>
             )}
             <button
               type="button"

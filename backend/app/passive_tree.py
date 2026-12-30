@@ -14,6 +14,49 @@ TREE_JSON_PATH = Path(__file__).resolve().parent.parent / "data" / "tree.json"
 
 NUMBER_TOKEN_RE = re.compile(r"([+-]?\d+(?:\.\d+)?)")
 
+DEFAULT_CLASS_INTEGER_IDS: dict[str, int] = {
+    "witch": 1,
+    "ranger": 2,
+    "duelist": 3,
+    "shadow": 4,
+    "warrior": 6,
+    "sorceress": 7,
+    "huntress": 8,
+    "mercenary": 9,
+    "monk": 10,
+    "druid": 11,
+}
+
+DEFAULT_ASCENDANCY_INTERNAL_IDS: dict[str, tuple[str, str]] = {
+    "ranger1": ("Ranger", "Deadeye"),
+    "ranger3": ("Ranger", "Pathfinder"),
+    "huntress1": ("Huntress", "Amazon"),
+    "huntress2": ("Huntress", "Spirit Walker"),
+    "huntress3": ("Huntress", "Ritualist"),
+    "warrior1": ("Warrior", "Titan"),
+    "warrior2": ("Warrior", "Warbringer"),
+    "warrior3": ("Warrior", "Smith of Kitava"),
+    "duelist1": ("Duelist", "Master at Arms"),
+    "duelist2": ("Duelist", "Knight"),
+    "mercenary1": ("Mercenary", "Tactician"),
+    "mercenary2": ("Mercenary", "Witchhunter"),
+    "mercenary3": ("Mercenary", "Gemling Legionnaire"),
+    "druid1": ("Druid", "Oracle"),
+    "druid2": ("Druid", "Shaman"),
+    "witch1": ("Witch", "Infernalist"),
+    "witch2": ("Witch", "Blood Mage"),
+    "witch3": ("Witch", "Lich"),
+    "witch3b": ("Witch", "Abyssal Lich"),
+    "sorceress1": ("Sorceress", "Stormweaver"),
+    "sorceress2": ("Sorceress", "Chronomancer"),
+    "sorceress3": ("Sorceress", "Disciple of Varashta"),
+    "shadow1": ("Shadow", "Assassin"),
+    "shadow2": ("Shadow", "Infiltrator"),
+    "monk1": ("Monk", "Martial Artist"),
+    "monk2": ("Monk", "Invoker"),
+    "monk3": ("Monk", "Acolyte of Chayula"),
+}
+
 
 def _aggregate_stats(stat_lines: list[str]) -> list[str]:
     """Deterministically sum identical numeric passive stat templates across allocated nodes."""
@@ -65,14 +108,32 @@ class PassiveTreeEngine:
 
         self.class_start_ids: dict[str, str] = {}
         self.ascendancy_to_class: dict[str, str] = {}
+        self.class_to_integer_id: dict[str, int] = dict(DEFAULT_CLASS_INTEGER_IDS)
+        self.ascendancy_internal_to_info: dict[str, tuple[str, str]] = dict(DEFAULT_ASCENDANCY_INTERNAL_IDS)
+        self.ascendancy_to_internal_id: dict[str, str] = {
+            asc.lower(): internal_id
+            for internal_id, (_, asc) in DEFAULT_ASCENDANCY_INTERNAL_IDS.items()
+        }
+        self.string_id_to_node_id: dict[str, str] = {}
+        self._string_id_pob2_loaded = False
         self._name_to_ids: dict[str, list[str]] = {}
         self._dist_cache: dict[str, dict[str, int]] = {}
 
         for c in self.classes:
-            cname = (c.get("name") or "").strip().lower()
+            cname = (c.get("name") or "").strip()
+            cname_low = cname.lower()
+            if cname_low and isinstance(c.get("integerId"), int):
+                self.class_to_integer_id[cname_low] = c["integerId"]
             for asc in c.get("ascendancies") or []:
                 if asc:
-                    self.ascendancy_to_class[asc.strip().lower()] = cname
+                    self.ascendancy_to_class[asc.strip().lower()] = cname_low
+            for internal_id, asc_name in (c.get("ascendancyInternalIds") or {}).items():
+                if internal_id and asc_name:
+                    iid_low = str(internal_id).strip().lower()
+                    asc_clean = str(asc_name).strip()
+                    self.ascendancy_internal_to_info[iid_low] = (cname or cname_low.title(), asc_clean)
+                    self.ascendancy_to_internal_id[asc_clean.lower()] = str(internal_id).strip()
+                    self.ascendancy_to_class[asc_clean.lower()] = cname_low
 
         self._is_view = False
         self._option_ids = {
@@ -80,10 +141,127 @@ class PassiveTreeEngine:
             for nid, node in self.nodes.items()
             for option in node.get("options", {}).values() if "id" in option
         }
+        for nid, node in self.nodes.items():
+            sid = str(node.get("stringId") or "").strip().lower()
+            if sid:
+                self.string_id_to_node_id.setdefault(sid, self.canonical_id(str(nid)))
         self._index_nodes()
+
+    def _ensure_string_ids_loaded(self) -> None:
+        if self.string_id_to_node_id or self._string_id_pob2_loaded:
+            return
+        self._string_id_pob2_loaded = True
+        try:
+            from app.pob_engine import find_pob2_install
+
+            install = find_pob2_install()
+            if not install:
+                return
+            tree_files = sorted(
+                (install / "TreeData").glob("*_*/tree.json"),
+                key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.parent.name)),
+            )
+            if not tree_files:
+                return
+            raw = json.loads(tree_files[-1].read_text(encoding="utf-8"))
+            raw_nodes = raw.get("nodes") or {}
+            items = raw_nodes.items() if isinstance(raw_nodes, dict) else enumerate(raw_nodes)
+            for key, node in items:
+                if not isinstance(node, dict):
+                    continue
+                sid = str(node.get("stringId") or "").strip().lower()
+                if not sid:
+                    continue
+                nid = self.canonical_id(str(node.get("skill", key)))
+                if nid in self.nodes:
+                    self.string_id_to_node_id.setdefault(sid, nid)
+        except Exception:  # noqa: BLE001 - optional fallback when PoB2 TreeData is missing
+            return
 
     def canonical_id(self, nid: str) -> str:
         return self._option_ids.get(nid, nid)
+
+    def resolve_build_passive_id(self, raw_id: Any) -> str | None:
+        """Resolve a .build passive identifier (numeric id, 'node-123', or PoE 2 stringId) to a canonical node id."""
+        if raw_id is None or isinstance(raw_id, bool):
+            return None
+        text = str(raw_id).strip()
+        if not text:
+            return None
+        cleaned = text[5:].strip() if text.lower().startswith("node-") else text
+        if cleaned.isdigit():
+            canon = self.canonical_id(cleaned)
+            return canon if canon in self.nodes else None
+        self._ensure_string_ids_loaded()
+        low = text.lower()
+        found = self.string_id_to_node_id.get(low)
+        if not found:
+            found = self.string_id_to_node_id.get(cleaned.lower())
+        if found and found in self.nodes:
+            return found
+        return None
+
+    def resolve_build_ascendancy(
+        self, raw_asc: str = "", raw_class: str = ""
+    ) -> tuple[str, str, int | None, str]:
+        """Return (class_name, ascendancy_name, class_integer_id, ascendancy_internal_id)."""
+        class_name = ""
+        ascendancy = ""
+        asc_internal = ""
+
+        asc_text = str(raw_asc or "").strip()
+        cls_text = str(raw_class or "").strip()
+
+        if asc_text:
+            low = asc_text.lower()
+            if low in self.ascendancy_internal_to_info:
+                class_name, ascendancy = self.ascendancy_internal_to_info[low]
+                # Preserve canonical casing for internalId (e.g. "Monk3", "Witch3b")
+                asc_internal = self.ascendancy_to_internal_id.get(ascendancy.lower(), asc_text)
+                if asc_internal.islower():
+                    asc_internal = asc_text
+            elif low in self.ascendancy_to_class:
+                class_name = self.ascendancy_to_class[low].title()
+                ascendancy = next(
+                    (
+                        a
+                        for c in self.classes
+                        for a in (c.get("ascendancies") or [])
+                        if a.strip().lower() == low
+                    ),
+                    asc_text,
+                )
+                asc_internal = self.ascendancy_to_internal_id.get(low, "")
+            elif low in self.class_to_integer_id and not cls_text:
+                cls_text = asc_text
+
+        if not class_name and cls_text:
+            low_c = cls_text.lower()
+            if low_c in self.class_to_integer_id:
+                class_name = next(
+                    (c.get("name", "") for c in self.classes if (c.get("name") or "").lower() == low_c),
+                    cls_text.title(),
+                )
+            elif low_c in self.ascendancy_to_class:
+                class_name = self.ascendancy_to_class[low_c].title()
+                if not ascendancy:
+                    ascendancy = cls_text
+                    asc_internal = self.ascendancy_to_internal_id.get(low_c, "")
+
+        # Ensure internalId matches canonical mixed case (e.g. "Monk3")
+        if ascendancy and not asc_internal:
+            asc_internal = self.ascendancy_to_internal_id.get(ascendancy.lower(), "")
+        if asc_internal and asc_internal.islower():
+            for key in DEFAULT_ASCENDANCY_INTERNAL_IDS:
+                if key.lower() == asc_internal.lower():
+                    asc_internal = key
+                    break
+        # Normalize default internalId casing from class name (monk3 -> Monk3)
+        if asc_internal and class_name and asc_internal.lower().startswith(class_name.lower()):
+            asc_internal = class_name + asc_internal[len(class_name):]
+
+        class_int_id = self.class_to_integer_id.get(class_name.lower()) if class_name else None
+        return class_name, ascendancy, class_int_id, asc_internal
 
     def for_character(self, class_name: str = "", ascendancy: str = "") -> PassiveTreeEngine:
         """Resolve PoB switchable nodes without changing the shared graph or other sessions."""

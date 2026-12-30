@@ -305,6 +305,15 @@ def main() -> None:
     p_cp.add_argument("--slots-json", required=True, help="JSON array of per-slot target objects")
     p_cp.add_argument("--api", default=None, help="Path of Assistant server address (default http://127.0.0.1:8765)")
 
+    p_sg = sub.add_parser(
+        "simulate-guide",
+        help="Synthesize a PoB2 build, simulate stats in headless PoB2, and export a share code from the session's attached guide",
+    )
+    p_sg.add_argument("--session", required=True, help="Session id of the chat")
+    p_sg.add_argument("--stage", type=int, default=None, help="Optional guide stage index (default: currently selected stage)")
+    p_sg.add_argument("--level", type=int, default=None, help="Optional character level (default: current build level or 90)")
+    p_sg.add_argument("--api", default=None, help="Path of Assistant server address (default http://127.0.0.1:8765)")
+
     p_cr = sub.add_parser(
         "currency-rates",
         help="Live PoE 2 economy prices from poe.ninja (all 24 General, Equipment & Atlas categories)",
@@ -530,6 +539,25 @@ def main() -> None:
                     out = json.loads(resp.read().decode("utf-8"))
             except Exception as exc:
                 out = {"ok": False, "error": "compare_plan_failed", "message": str(exc)}
+    elif args.cmd == "simulate-guide":
+        import urllib.request
+        base_api = (args.api or "http://127.0.0.1:8765").rstrip("/")
+        payload: dict[str, object] = {"session_id": args.session}
+        if args.stage is not None:
+            payload["stage"] = args.stage
+        if args.level is not None:
+            payload["level"] = args.level
+        req = urllib.request.Request(
+            f"{base_api}/api/build-guide/simulate",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                out = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            out = {"ok": False, "error": "simulate_guide_failed", "message": str(exc)}
     elif args.cmd == "currency-rates":
         if args.all_categories or args.type == "All":
             if not args.query:

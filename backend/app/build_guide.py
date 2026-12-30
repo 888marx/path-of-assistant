@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.item_compare import SLOT_LABELS
+from app.passive_tree import get_passive_tree
 from app.pob_engine import find_pob2_install
 
 MAX_UPLOAD_BYTES = 5_000_000
@@ -27,6 +28,7 @@ _MAX_FILE_BYTES = 2_000_000
 _MAX_STAGES = 40
 _MAX_NOTES = 6
 _MAX_SKILLS = 30
+_MAX_PASSIVES = 500
 _MAX_CONTEXT_CHARS = 6000
 
 # Inventories table id -> paperdoll slots it can mean, in order (several flasks share one id)
@@ -76,7 +78,7 @@ def _parse_text(text: Any) -> dict[str, Any]:
         else:
             in_list = False
             notes.append(line)
-    return {"base": base, "wants": wants or mods, "notes": notes[:_MAX_NOTES]}
+    return {"base": base, "wants": wants or mods, "exact_mods": mods, "notes": notes[:_MAX_NOTES]}
 
 
 def _interval(value: Any) -> list[int]:
@@ -125,6 +127,72 @@ def _parse_skills(raw_skills: Any) -> list[dict[str, Any]]:
     return skills
 
 
+def _parse_passives(raw_passives: Any) -> tuple[list[dict[str, Any]], int]:
+    """Parse .build `passives` (strings, ints, or BuildPassive dicts) into resolved canonical node entries."""
+    if not isinstance(raw_passives, list) or not raw_passives:
+        return [], 0
+    tree = get_passive_tree()
+    entries: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    unresolved = 0
+    for raw in raw_passives[:_MAX_PASSIVES]:
+        if isinstance(raw, dict):
+            raw_id = raw.get("id") or raw.get("skill") or raw.get("node_id")
+            levels = _interval(raw.get("level_interval"))
+            ws = raw.get("weapon_set")
+            weapon_set = ws if isinstance(ws, int) and not isinstance(ws, bool) and 0 <= ws <= 2 else 0
+        else:
+            raw_id = raw
+            levels = [0, 100]
+            weapon_set = 0
+        if raw_id is None or isinstance(raw_id, bool):
+            continue
+        raw_str = str(raw_id).strip()
+        if not raw_str:
+            continue
+        resolved = tree.resolve_build_passive_id(raw_str)
+        if not resolved:
+            unresolved += 1
+            continue
+        key = (resolved, weapon_set)
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append({"id": resolved, "raw_id": raw_str, "levels": levels, "weapon_set": weapon_set})
+    return entries, unresolved
+
+
+def _infer_class_from_passives(passives: list[dict[str, Any]]) -> tuple[str, str]:
+    tree = get_passive_tree()
+    class_name = ""
+    ascendancy = ""
+    for entry in passives:
+        node = tree.nodes.get(str(entry.get("id") or ""))
+        if not node:
+            continue
+        if not ascendancy and node.get("ascendancyName"):
+            ascendancy = str(node["ascendancyName"])
+        if not class_name and node.get("classesStart"):
+            class_name = str(node["classesStart"][0])
+        if class_name and ascendancy:
+            break
+    if not class_name and ascendancy:
+        mapped = tree.ascendancy_to_class.get(ascendancy.lower())
+        if mapped:
+            class_name = mapped.title()
+    return class_name, ascendancy
+
+
+def _safe_url(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    parsed = urlparse(text)
+    if parsed.scheme in {"http", "https"} and parsed.hostname:
+        return text[:500]
+    return ""
+
+
 def _parse_stage(data: dict[str, Any], filename: str) -> dict[str, Any]:
     slots: dict[str, list[dict[str, Any]]] = {}
     for raw in data.get("inventory_slots") or []:
@@ -144,9 +212,33 @@ def _parse_stage(data: dict[str, Any], filename: str) -> dict[str, Any]:
             e["levels"][0] <= levels[1] and levels[0] <= e["levels"][1] for e in slots.get(s, [])
         ))
         slots.setdefault(next(free, options[0]), []).append(entry)
+
+    passives, passives_unresolved = _parse_passives(data.get("passives"))
+    tree = get_passive_tree()
+    class_raw = str(data.get("class") or "").strip()
+    asc_raw = str(data.get("ascendancy") or "").strip()
+    class_name, ascendancy, class_int_id, asc_internal_id = tree.resolve_build_ascendancy(asc_raw, class_raw)
+    if (not class_name or not ascendancy) and passives:
+        inferred_class, inferred_asc = _infer_class_from_passives(passives)
+        if not ascendancy and inferred_asc:
+            asc_raw = inferred_asc
+        if not class_name and inferred_class:
+            class_raw = inferred_class
+        class_name, ascendancy, class_int_id, asc_internal_id = tree.resolve_build_ascendancy(
+            ascendancy or asc_raw, class_name or class_raw
+        )
+
     return {
         "name": str(data.get("name") or "").strip() or PurePosixPath(filename).stem,
+        "author": str(data.get("author") or "").strip()[:120],
+        "link": _safe_url(data.get("link")),
         "description": " ".join(_plain(data.get("description")).split())[:2000],
+        "class_name": class_name,
+        "ascendancy": ascendancy,
+        "class_integer_id": class_int_id,
+        "ascendancy_internal_id": asc_internal_id,
+        "passives": passives,
+        "passives_unresolved": passives_unresolved,
         "slots": slots,
         "skills": _parse_skills(data.get("skills")),
     }
@@ -176,7 +268,12 @@ def _load_json(raw: bytes, filename: str) -> dict[str, Any] | None:
         data = json.loads(raw.decode("utf-8-sig"))
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"{filename} is not a readable .build file.") from exc
-    return data if isinstance(data, dict) and isinstance(data.get("inventory_slots"), list) else None
+    if not isinstance(data, dict):
+        return None
+    has_inv = isinstance(data.get("inventory_slots"), list)
+    has_passives = isinstance(data.get("passives"), list) and bool(data.get("passives"))
+    has_skills = isinstance(data.get("skills"), list) and bool(data.get("skills"))
+    return data if (has_inv or has_passives or has_skills) else None
 
 
 def parse_guide(filename: str, content: bytes) -> dict[str, Any]:
@@ -219,7 +316,7 @@ def parse_guide(filename: str, content: bytes) -> dict[str, Any]:
         stages.sort(key=lambda s: _stage_levels(s) or (0, 0))
     else:
         stages.sort(key=_stage_order)
-    stages = [s for s in stages if s["slots"]]
+    stages = [s for s in stages if s["slots"] or s.get("passives") or s.get("skills")]
     if not stages:
         raise ValueError("This file has no item advice in it. Choose a .build file, or the .zip Mobalytics exports.")
     return {
@@ -369,31 +466,121 @@ def _check_skills(skills: list[dict[str, Any]], used: list[dict[str, Any]], leve
     return out
 
 
+def _passives_summary(
+    stage: dict[str, Any], equipped: dict[str, Any], level: int
+) -> dict[str, Any] | None:
+    raw_passives = stage.get("passives") or []
+    unresolved = int(stage.get("passives_unresolved") or 0)
+    if not raw_passives and not unresolved:
+        return None
+    active_ids: set[str] = set()
+    for p in raw_passives:
+        if isinstance(p, dict):
+            lv = p.get("levels") or [0, 100]
+            if not (lv[0] <= level <= lv[1]):
+                continue
+            pid = str(p.get("id") or "").strip()
+        else:
+            pid = str(p).strip()
+        if pid:
+            active_ids.add(pid)
+    # Fallback to all passives if level filter leaves none (e.g. character level below stage interval)
+    if not active_ids and raw_passives:
+        for p in raw_passives:
+            pid = str(p.get("id") if isinstance(p, dict) else p).strip()
+            if pid:
+                active_ids.add(pid)
+
+    tree = get_passive_tree().for_character(
+        str(stage.get("class_name") or ""), str(stage.get("ascendancy") or "")
+    )
+    guide_keystones: list[str] = []
+    guide_notables: list[str] = []
+    for nid in sorted(active_ids):
+        node = tree.nodes.get(nid)
+        if not node or not node.get("name"):
+            continue
+        if node.get("isKeystone"):
+            guide_keystones.append(str(node["name"]))
+        elif node.get("isNotable"):
+            guide_notables.append(str(node["name"]))
+
+    current_raw = ((equipped.get("passives") or {}).get("selected_ids") or []) if isinstance(equipped, dict) else []
+    current_ids = {tree.canonical_id(str(cid).strip()) for cid in current_raw if str(cid).strip()}
+    if current_ids:
+        shared_ids = active_ids & current_ids
+        missing_ids = active_ids - current_ids
+        extra_ids = current_ids - active_ids
+        missing_keystones = sorted(
+            str(tree.nodes[n]["name"]) for n in missing_ids if n in tree.nodes and tree.nodes[n].get("isKeystone") and tree.nodes[n].get("name")
+        )
+        missing_notables = sorted(
+            str(tree.nodes[n]["name"]) for n in missing_ids if n in tree.nodes and tree.nodes[n].get("isNotable") and tree.nodes[n].get("name")
+        )
+        extra_keystones = sorted(
+            str(tree.nodes[n]["name"]) for n in extra_ids if n in tree.nodes and tree.nodes[n].get("isKeystone") and tree.nodes[n].get("name")
+        )
+        extra_notables = sorted(
+            str(tree.nodes[n]["name"]) for n in extra_ids if n in tree.nodes and tree.nodes[n].get("isNotable") and tree.nodes[n].get("name")
+        )
+    else:
+        shared_ids = set()
+        missing_ids = set()
+        extra_ids = set()
+        missing_keystones = []
+        missing_notables = []
+        extra_keystones = []
+        extra_notables = []
+
+    return {
+        "total": len(active_ids),
+        "unresolved": unresolved,
+        "keystones": sorted(dict.fromkeys(guide_keystones)),
+        "notables": sorted(dict.fromkeys(guide_notables))[:40],
+        "shared_count": len(shared_ids),
+        "guide_only_count": len(missing_ids),
+        "current_only_count": len(extra_ids),
+        "missing_keystones": missing_keystones,
+        "missing_notables": missing_notables[:25],
+        "extra_keystones": extra_keystones,
+        "extra_notables": extra_notables[:25],
+    }
+
+
 def guide_view(guide: dict[str, Any], build: dict[str, Any] | None, variant: int = 0) -> dict[str, Any]:
     """The chosen stage of a guide, each wanted stat checked against the equipped item."""
     build = build or {}
     variants = build.get("variants") or []
     equipped = variants[variant] if 0 <= variant < len(variants) else (variants[0] if variants else {})
+    level = build_level(build)
     items = {i.get("slot"): i for i in [*(equipped.get("items") or []), *(equipped.get("swap_items") or [])]}
     stage = guide["stages"][min(guide.get("stage") or 0, len(guide["stages"]) - 1)]
     slots = {}
     for slot, entries in stage["slots"].items():
-        entry = _entry_for_level(entries, build_level(build))
+        entry = _entry_for_level(entries, level)
         item = items.get(slot) or {}
         lines = [*(item.get("stats") or []), *(item.get("modifiers") or [])]
         slots[slot] = {
             "unique": entry["unique"],
             "wearing_unique": _same(entry["unique"], str(item.get("name") or "")),
             "base": entry["base"],
-            "from_level": entry["levels"][0] if entry["levels"][0] > build_level(build) else None,
+            "from_level": entry["levels"][0] if entry["levels"][0] > level else None,
             "wants": [{"text": w, "have": check_want(w, lines) if item else "no"} for w in entry["wants"]],
             "notes": entry["notes"],
         }
     return {
-        "name": guide["name"], "stages": [s["name"] for s in guide["stages"]], "stage": guide.get("stage") or 0,
-        "description": stage["description"], "slots": slots,
+        "name": guide["name"],
+        "author": str(stage.get("author") or guide.get("author") or ""),
+        "link": str(stage.get("link") or guide.get("link") or ""),
+        "class_name": str(stage.get("class_name") or guide.get("class_name") or ""),
+        "ascendancy": str(stage.get("ascendancy") or guide.get("ascendancy") or ""),
+        "stages": [s["name"] for s in guide["stages"]],
+        "stage": guide.get("stage") or 0,
+        "description": stage["description"],
+        "slots": slots,
         # Guides saved before skills were read have none
-        "skills": _check_skills(stage.get("skills") or [], equipped.get("skills") or [], build_level(build)),
+        "skills": _check_skills(stage.get("skills") or [], equipped.get("skills") or [], level),
+        "passives_summary": _passives_summary(stage, equipped, level),
     }
 
 
@@ -429,8 +616,35 @@ def format_guide_context(guide: dict[str, Any] | None, build: dict[str, Any] | N
         f"- **Guide:** {_line(view['name'])}",
         f"- **Chosen stage:** {_line(view['stages'][stage])} ({stage + 1} of {len(view['stages'])})",
     ]
+    if view.get("author"):
+        lines.append(f"- **Author:** {_line(view['author'], 80)}")
+    if view.get("link"):
+        lines.append(f"- **Source link:** {_line(view['link'], 220)}")
+    if view.get("class_name") or view.get("ascendancy"):
+        ca = " / ".join(p for p in (view.get("class_name"), view.get("ascendancy")) if p)
+        lines.append(f"- **Class / Ascendancy:** {_line(ca, 80)}")
     if stage + 1 < len(view["stages"]):
         lines.append(f"- **Next stage:** {_line(view['stages'][stage + 1])}")
+    ps = view.get("passives_summary")
+    if ps and ps.get("total"):
+        p_parts = [f"{ps['total']} nodes"]
+        if ps.get("unresolved"):
+            p_parts.append(f"{ps['unresolved']} unresolved")
+        if ps.get("keystones"):
+            p_parts.append("keystones: " + ", ".join(ps["keystones"][:8]))
+        if ps.get("shared_count") or ps.get("guide_only_count") or ps.get("current_only_count"):
+            p_parts.append(
+                f"vs current: {ps['shared_count']} shared, {ps['guide_only_count']} guide-only, {ps['current_only_count']} current-only"
+            )
+        lines.append("- **Passive tree:** " + "; ".join(p_parts))
+        if ps.get("missing_keystones"):
+            lines.append("  - Missing keystones: " + ", ".join(ps["missing_keystones"][:10]))
+        if ps.get("missing_notables"):
+            lines.append("  - Missing notables: " + ", ".join(ps["missing_notables"][:15]))
+        if ps.get("extra_keystones"):
+            lines.append("  - Extra keystones (current only): " + ", ".join(ps["extra_keystones"][:8]))
+        if ps.get("extra_notables"):
+            lines.append("  - Extra notables (current only): " + ", ".join(ps["extra_notables"][:12]))
 
     gear, notes = [], []
     for slot, want in view["slots"].items():
@@ -722,6 +936,7 @@ def parse_maxroll_planner_payload(
                         "base": _maxroll_item_base_label(item.get("base")),
                         "levels": [min_lv, 100],
                         "wants": wants[:10],
+                        "exact_mods": [],
                         "notes": notes[:_MAX_NOTES],
                     }
                 ]
@@ -734,10 +949,28 @@ def parse_maxroll_planner_payload(
                 if len(variants) > 1 and v_name and v_name.lower() != stage_name.lower()
                 else stage_name
             )
+            tree = get_passive_tree()
+            cls_name, asc_name, cls_int_id, asc_int_id = tree.resolve_build_ascendancy(
+                str(profile.get("ascendancy") or ""), str(profile.get("class") or "")
+            )
+            raw_tree_nodes = (profile.get("passives") or {}) if isinstance(profile.get("passives"), dict) else {}
+            mx_passives: list[dict[str, Any]] = []
+            if isinstance(raw_tree_nodes, dict):
+                cand_list = raw_tree_nodes.get("nodes") or raw_tree_nodes.get("allocated") or []
+                if isinstance(cand_list, list):
+                    mx_passives, _ = _parse_passives(cand_list)
             stages.append(
                 {
                     "name": label,
+                    "author": str(payload.get("author") or "").strip()[:120],
+                    "link": "",
                     "description": f"Imported from Maxroll ({guide_name})",
+                    "class_name": cls_name,
+                    "ascendancy": asc_name,
+                    "class_integer_id": cls_int_id,
+                    "ascendancy_internal_id": asc_int_id,
+                    "passives": mx_passives,
+                    "passives_unresolved": 0,
                     "slots": slots,
                     "skills": _maxroll_profile_skills(profile),
                 }
@@ -751,6 +984,12 @@ def parse_maxroll_planner_payload(
 def parse_mobalytics_build_as_guide(parsed_build: dict[str, Any]) -> dict[str, Any]:
     """Convert a parsed Mobalytics build payload into Path of Assistant's guide schema."""
     title = str(parsed_build.get("title") or "Mobalytics Guide").strip()
+    author = str(parsed_build.get("author") or "").strip()[:120]
+    link = _safe_url(parsed_build.get("url"))
+    tree = get_passive_tree()
+    cls_name, asc_name, cls_int_id, asc_int_id = tree.resolve_build_ascendancy(
+        str(parsed_build.get("ascendancy") or ""), str(parsed_build.get("class_name") or "")
+    )
     variants = parsed_build.get("variants") if isinstance(parsed_build.get("variants"), list) else []
     stages: list[dict[str, Any]] = []
 
@@ -774,10 +1013,13 @@ def parse_mobalytics_build_as_guide(parsed_build: dict[str, Any]) -> dict[str, A
                     "base": str(item.get("base_type") or "").strip(),
                     "levels": [0, 100],
                     "wants": raw_mods[:10],
+                    "exact_mods": [m for m in raw_mods if _MOD_LINE.match(m)],
                     "notes": [],
                 }
             ]
-        if not slots:
+        raw_p = (variant.get("passives") or {}).get("selected_ids") if isinstance(variant.get("passives"), dict) else []
+        passives, passives_unresolved = _parse_passives(raw_p)
+        if not slots and not passives:
             continue
         skills: list[dict[str, Any]] = []
         for sk in (variant.get("skills") or [])[:_MAX_SKILLS]:
@@ -787,14 +1029,22 @@ def parse_mobalytics_build_as_guide(parsed_build: dict[str, Any]) -> dict[str, A
                 {
                     "name": str(sk["name"]),
                     "levels": [0, 100],
-                    "supports": [str(g) for g in (sk.get("supports") or []) if g],
+                    "supports": [str(g.get("name") if isinstance(g, dict) else g) for g in (sk.get("supports") or []) if g],
                 }
             )
         stage_name = str(variant.get("title") or f"Stage {idx + 1}").strip()
         stages.append(
             {
                 "name": stage_name,
+                "author": author,
+                "link": link,
                 "description": f"Imported from Mobalytics ({title})",
+                "class_name": cls_name,
+                "ascendancy": asc_name,
+                "class_integer_id": cls_int_id,
+                "ascendancy_internal_id": asc_int_id,
+                "passives": passives,
+                "passives_unresolved": passives_unresolved,
                 "slots": slots,
                 "skills": skills,
             }

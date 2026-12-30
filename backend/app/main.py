@@ -41,6 +41,7 @@ from app.build_guide import (
     parse_guide,
     suggest_stage,
 )
+from app.guide_pob import simulate_guide_stage
 from app.cache import cache
 from app.cli_login import SignInError, cancel_sign_in, finish_sign_in, start_sign_in
 from app.cli_models import list_cli_models
@@ -416,6 +417,12 @@ class GuideUploadRequest(BaseModel):
 class GuideStageRequest(BaseModel):
     session_id: str = Field(..., min_length=1, max_length=100)
     stage: int = Field(..., ge=0)
+
+
+class GuideSimulateRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    stage: int | None = Field(default=None, ge=0)
+    level: int | None = Field(default=None, ge=1, le=100)
 
 
 class OverlayCompareRequest(BaseModel):
@@ -1022,6 +1029,27 @@ async def set_build_guide_stage_endpoint(req: GuideStageRequest):
     guide["stage"] = req.stage
     session_store.set_guide(session, guide)
     return {"guide": guide_view(guide, session.get("loaded_build"))}
+
+
+@app.post("/api/build-guide/simulate")
+async def simulate_build_guide_endpoint(req: GuideSimulateRequest):
+    """Synthesize a PoB2 XML + share code from the session's guide stage and simulate it in headless PoB2."""
+    session = _guide_session(req.session_id)
+    guide = session_store.get_guide(session)
+    if not guide:
+        raise HTTPException(status_code=404, detail="No build guide is attached to this session.")
+    try:
+        result = await asyncio.to_thread(
+            simulate_guide_stage,
+            guide,
+            pob_engine,
+            req.stage,
+            req.level,
+            session.get("loaded_build"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return result
 
 
 @app.delete("/api/build-guide")

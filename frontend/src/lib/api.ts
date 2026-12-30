@@ -1350,13 +1350,73 @@ export interface GuideSkill {
   supports: { name: string; have: "yes" | "partly" | "no" }[];
 }
 
+export interface BuildGuidePassivesSummary {
+  total: number;
+  unresolved: number;
+  keystones: string[];
+  notables: string[];
+  shared_count: number;
+  guide_only_count: number;
+  current_only_count: number;
+  missing_keystones: string[];
+  missing_notables: string[];
+  extra_keystones: string[];
+  extra_notables: string[];
+}
+
 export interface BuildGuide {
   name: string;
+  author?: string;
+  link?: string;
+  class_name?: string;
+  ascendancy?: string;
   stages: string[];
   stage: number;
   description: string;
   slots: Record<string, GuideSlot>;
   skills: GuideSkill[];
+  passives_summary?: BuildGuidePassivesSummary | null;
+}
+
+export interface GuideSimulationResult {
+  ok: boolean;
+  pob_simulated: boolean;
+  pob_error?: string | null;
+  pob_code: string;
+  main_skill?: string;
+  stats?: {
+    offence?: { dps?: number; dps_source?: string; speed?: number; crit_chance?: number };
+    defence?: {
+      life?: number;
+      energy_shield?: number;
+      mana?: number;
+      spirit?: number;
+      evasion?: number;
+      evade_chance?: number;
+      deflection_rating?: number;
+      deflect_chance?: number;
+      armour?: number;
+      ehp?: number;
+    };
+    resistances?: { fire?: number; cold?: number; lightning?: number; chaos?: number };
+  };
+  current_stats?: Record<string, unknown> | null;
+  passive_diff?: BuildGuidePassivesSummary | null;
+  meta: {
+    stage_index: number;
+    stage_name: string;
+    level: number;
+    class_name: string;
+    ascendancy: string;
+    author?: string;
+    link?: string;
+    passives_resolved: number;
+    passives_unresolved: number;
+    exact_uniques: string[];
+    guide_mod_slots: string[];
+    estimated_slots: string[];
+    caveats: string[];
+  };
 }
 
 async function guideRequest(query: string, init?: RequestInit): Promise<BuildGuide | null> {
@@ -1405,6 +1465,27 @@ export function importBuildGuideFromUrl(sessionId: string, url: string) {
 
 export function setBuildGuideStage(sessionId: string, stage: number) {
   return postGuide("/stage", { session_id: sessionId, stage });
+}
+
+export async function simulateBuildGuide(
+  sessionId: string,
+  stage?: number,
+  level?: number,
+): Promise<GuideSimulationResult> {
+  const res = await fetch(`${API_BASE}/api/build-guide/simulate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      ...(stage !== undefined ? { stage } : {}),
+      ...(level !== undefined ? { level } : {}),
+    }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not simulate the guide (${res.status})`);
+  }
+  return body as GuideSimulationResult;
 }
 
 export function deleteBuildGuide(sessionId: string) {

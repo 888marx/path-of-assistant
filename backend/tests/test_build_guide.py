@@ -250,3 +250,77 @@ def test_chat_gets_the_guide_of_its_session(monkeypatch, tmp_path):
     store.set_guide(session, None)
     client.post("/api/chat", json=body)
     assert seen["guide_block"] == ""
+
+
+def test_build_metadata_passives_and_exact_mods():
+    data = {
+        "name": "Poisonburst Monk Endgame",
+        "author": "DropGrifter",
+        "link": "https://mobalytics.gg/poe-2/builds/example-poisonburst-monk",
+        "ascendancy": "Monk3",
+        "passives": [
+            "passive_keystone_zealots_oath",
+            {"id": "55", "level_interval": [1, 100], "weapon_set": 1},
+            {"id": "node-4", "level_interval": [40, 100], "weapon_set": 0},
+            {"id": "nonexistent_node_xyz", "level_interval": [1, 100]},
+        ],
+        "inventory_slots": [
+            {
+                "inventory_id": "BodyArmour1",
+                "additional_text": "Hardleather Coat\n+120 to maximum Life\n1. High Evasion\n2. Deflection",
+            }
+        ],
+        "skills": [
+            {"id": "Metadata/Items/Gems/SkillGemPoisonburstArrow", "support_skills": []}
+        ],
+    }
+    guide = parse_guide("monk.build", json.dumps(data).encode())
+    stage = guide["stages"][0]
+    assert stage["author"] == "DropGrifter"
+    assert stage["link"] == "https://mobalytics.gg/poe-2/builds/example-poisonburst-monk"
+    assert stage["class_name"] == "Monk"
+    assert stage["ascendancy"] == "Acolyte of Chayula"
+    assert stage["ascendancy_internal_id"] == "Monk3"
+    assert stage["class_integer_id"] == 10
+    assert stage["passives_unresolved"] == 1
+    assert stage["slots"]["body"][0]["exact_mods"] == ["+120 to maximum Life"]
+    # Numeric ids always resolve even without PoB2 TreeData
+    ids = {p["id"] for p in stage["passives"]}
+    assert "55" in ids and "4" in ids
+    ws_map = {p["id"]: p["weapon_set"] for p in stage["passives"]}
+    assert ws_map["55"] == 1
+
+    # Compare against current build that only has node 4
+    current_build = {
+        "level": "90",
+        "variants": [{"passives": {"selected_ids": ["4"]}, "items": [], "skills": []}],
+    }
+    view = guide_view(guide, current_build)
+    assert view["author"] == "DropGrifter"
+    assert view["link"] == "https://mobalytics.gg/poe-2/builds/example-poisonburst-monk"
+    assert view["class_name"] == "Monk"
+    assert view["ascendancy"] == "Acolyte of Chayula"
+    ps = view["passives_summary"]
+    assert ps is not None
+    assert ps["shared_count"] == 1
+    assert ps["guide_only_count"] >= 1
+    assert ps["unresolved"] == 1
+
+    ctx = guide_mod.format_guide_context(guide, current_build)
+    assert "**Author:** DropGrifter" in ctx
+    assert "**Source link:** https://mobalytics.gg/poe-2/builds/example-poisonburst-monk" in ctx
+    assert "**Class / Ascendancy:** Monk / Acolyte of Chayula" in ctx
+    assert "**Passive tree:**" in ctx
+
+
+def test_passives_only_build_file_is_accepted():
+    data = {
+        "name": "Tree Only Build",
+        "ascendancy": "Ranger1",
+        "passives": ["4", "55"],
+    }
+    guide = parse_guide("tree_only.build", json.dumps(data).encode())
+    assert guide["stages"][0]["class_name"] == "Ranger"
+    assert guide["stages"][0]["ascendancy"] == "Deadeye"
+    assert len(guide["stages"][0]["passives"]) == 2
+

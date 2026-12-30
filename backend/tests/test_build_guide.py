@@ -284,9 +284,9 @@ def test_build_metadata_passives_and_exact_mods():
     assert stage["class_integer_id"] == 10
     assert stage["passives_unresolved"] == 1
     assert stage["slots"]["body"][0]["exact_mods"] == ["+120 to maximum Life"]
-    # Numeric ids always resolve even without PoB2 TreeData
+    # Numeric ids and PoE 2 stringIds always resolve from shipped tree.json even without PoB2 installed
     ids = {p["id"] for p in stage["passives"]}
-    assert "55" in ids and "4" in ids
+    assert "52" in ids and "55" in ids and "4" in ids
     ws_map = {p["id"]: p["weapon_set"] for p in stage["passives"]}
     assert ws_map["55"] == 1
 
@@ -323,4 +323,15 @@ def test_passives_only_build_file_is_accepted():
     assert guide["stages"][0]["class_name"] == "Ranger"
     assert guide["stages"][0]["ascendancy"] == "Deadeye"
     assert len(guide["stages"][0]["passives"]) == 2
+
+
+def test_build_string_id_resolves_without_pob2(monkeypatch):
+    import app.pob_engine as pob_engine_mod
+    from app.passive_tree import PassiveTreeEngine
+
+    monkeypatch.setattr(pob_engine_mod, "find_pob2_install", lambda: None)
+    engine = PassiveTreeEngine()
+    assert engine.resolve_build_passive_id("passive_keystone_zealots_oath") == "52"
+    assert engine.resolve_build_ascendancy("Monk3") == ("Monk", "Acolyte of Chayula", 10, "Monk3")
+    assert engine.resolve_build_passive_id("nonexistent_node_xyz") is None
 

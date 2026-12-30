@@ -242,7 +242,37 @@ def test_pre_v1153_guide_without_passives_key_emits_reupload_caveat():
     assert any("re-upload" in c.lower() for c in meta["caveats"])
 
 
-def test_poisonburst_emits_stat_set_index_child_elements():
+def test_poisonburst_emits_stat_set_index_child_elements(monkeypatch):
+    import app.build_guide as guide_mod
+    import app.guide_pob as guide_pob_mod
+
+    monkeypatch.setattr(guide_mod, "find_pob2_install", lambda: None)
+    monkeypatch.setattr(
+        guide_pob_mod,
+        "_load_pob_gems",
+        lambda: (
+            {
+                "poisonburst arrow": {
+                    "name": "Poisonburst Arrow",
+                    "gameId": "Metadata/Items/Gem/SkillGemPoisonBurstArrow",
+                    "grantedEffectId": "PoisonBurstArrowPlayer",
+                    "variantId": "PoisonBurstArrow",
+                    "additionalStatSet1": "PoisonBurstArrowCloudPlayer",
+                    "isSupport": False,
+                },
+                "deadly poison ii": {
+                    "name": "Deadly Poison II",
+                    "gameId": "Metadata/Items/Gems/SupportGemDeadlyPoisonTwo",
+                    "grantedEffectId": "SupportDeadlyPoisonPlayerTwo",
+                    "variantId": "DeadlyPoisonSupportTwo",
+                    "additionalStatSet1": "",
+                    "isSupport": True,
+                },
+            },
+            {},
+        ),
+    )
+
     raw = {
         "name": "Poisonburst Cloud Test",
         "ascendancy": "Monk3",

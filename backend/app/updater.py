@@ -77,6 +77,8 @@ RESTART_MESSAGE = "Restart Path of Assistant to finish the update."
 # Left behind by an update until the server restarts; launch_app.ps1 reads it. Contains "pip" when
 # the Python packages must be installed while the server (which locks them on Windows) is stopped.
 RESTART_FLAG = "backend/data/update_pending.txt"
+_LOCKABLE_BINARY_SUFFIXES = frozenset({".exe", ".dll", ".pyd"})
+_OLD_BINARY_MARKER = ".poa_old"
 _update_lock = asyncio.Lock()
 _status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _RESTART_COOLDOWN_SECONDS = 15.0
@@ -274,8 +276,26 @@ def schedule_update_on_close(
     return True
 
 
+def _cleanup_old_binaries(root: Path) -> None:
+    """Delete renamed-aside binaries left behind by an earlier Windows update once unlocked."""
+    for folder in (root, root / "backend"):
+        if not folder.is_dir():
+            continue
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if _OLD_BINARY_MARKER in entry.name and entry.is_file():
+                try:
+                    entry.unlink()
+                except OSError:
+                    pass
+
+
 def clear_restart_flag(root: Path = PROJECT_ROOT) -> None:
     """Called on server start: the update is live, unless the launcher still has packages to install."""
+    _cleanup_old_binaries(root)
     flag = root / RESTART_FLAG
     try:
         if flag.read_text(encoding="utf-8").strip() != "pip":
@@ -444,9 +464,42 @@ def _same_content(a: Path, b: Path) -> bool:
     return a.read_bytes().replace(b"\r\n", b"\n") == b.read_bytes().replace(b"\r\n", b"\n")
 
 
+def _replace_file_safely(tmp_target: Path, target: Path) -> Path | None:
+    """Replace ``target`` with ``tmp_target``.
+
+    On Windows, overwriting a running .exe/.dll/.pyd raises PermissionError (WinError 5),
+    but renaming the running binary aside succeeds. When that happens, move ``target`` to
+    a sibling ``.poa_old`` file, move ``tmp_target`` into place, and return the old path
+    so rollback can restore it or the next startup can delete it.
+    """
+    try:
+        os.replace(tmp_target, target)
+        return None
+    except PermissionError:
+        if not (target.is_file() and target.suffix.lower() in _LOCKABLE_BINARY_SUFFIXES):
+            raise
+        old_target = target.with_name(target.name + _OLD_BINARY_MARKER)
+        if old_target.exists():
+            try:
+                old_target.unlink()
+            except OSError:
+                old_target = target.with_name(f"{target.name}{_OLD_BINARY_MARKER}.{time.time_ns()}")
+        os.replace(target, old_target)
+        try:
+            os.replace(tmp_target, target)
+        except OSError:
+            try:
+                os.replace(old_target, target)
+            except OSError:
+                pass
+            raise
+        return old_target
+
+
 def _replace_files(stage: Path, backup: Path, root: Path) -> set[str]:
     """Copy the staged files over ``root`` and return the changed paths; on any error put everything back."""
     root = root.resolve()
+    _cleanup_old_binaries(root)
     staged = {f.relative_to(stage).as_posix() for f in stage.rglob("*") if f.is_file()}
     # Pages and components a release dropped would still be compiled, and can break the build.
     # When the release ships a prebuilt frontend/out, drop stale hashed files from the old build too.
@@ -460,6 +513,7 @@ def _replace_files(stage: Path, backup: Path, root: Path) -> set[str]:
 
     changed: set[str] = set()
     done: list[str] = []
+    moved_aside: dict[str, Path] = {}
     try:
         for rel in sorted(staged | dropped):
             target = (root / rel).resolve()
@@ -483,7 +537,9 @@ def _replace_files(stage: Path, backup: Path, root: Path) -> set[str]:
                         os.chmod(tmp_target, tmp_target.stat().st_mode | 0o755)
                     except OSError:
                         pass
-                os.replace(tmp_target, target)
+                old_path = _replace_file_safely(tmp_target, target)
+                if old_path is not None:
+                    moved_aside[rel] = old_path
             changed.add(rel)
     except OSError as exc:
         not_restored = []
@@ -493,7 +549,10 @@ def _replace_files(stage: Path, backup: Path, root: Path) -> set[str]:
                 target.with_name(target.name + ".poa_tmp").unlink(missing_ok=True)
                 if rel not in changed:
                     continue  # The step that failed never touched the original
-                if (backup / rel).is_file():
+                if rel in moved_aside and moved_aside[rel].is_file():
+                    target.unlink(missing_ok=True)
+                    os.replace(moved_aside[rel], target)
+                elif (backup / rel).is_file():
                     shutil.copy2(backup / rel, target)
                 else:
                     target.unlink(missing_ok=True)

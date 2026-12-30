@@ -44,7 +44,44 @@ _GEM_ENTRY_RE = re.compile(
     r'\["([^"]+)"\]\s*=\s*\{(.*?)\n\t\},',
     re.S,
 )
-_GEM_FIELD_RE = re.compile(r'^\s*(name|gameId|grantedEffectId|gemType|tagString)\s*=\s*"([^"]*)"', re.M)
+_GEM_FIELD_RE = re.compile(
+    r'^\s*(name|gameId|grantedEffectId|variantId|additionalStatSet1|gemType|tagString)\s*=\s*"([^"]*)"',
+    re.M,
+)
+
+# Standard PoE 2 endgame campaign quest reward passive nodes (omitted from .build exports).
+# 14354 (+30 Spirit), 46213 (+30 Spirit), 55625 (+40 Spirit), 17386 (+20 Life),
+# 48343 (5% inc Life), 9654 (5% inc Mana), 34570 (+10% Cold Res), 49123 (+10% Fire Res).
+_ENDGAME_QUEST_NODES = (
+    "14354",
+    "46213",
+    "55625",
+    "17386",
+    "48343",
+    "9654",
+    "34570",
+    "49123",
+)
+
+_POISON_SUPPORT_KEYWORDS = (
+    "poison",
+    "plague",
+    "corrosion",
+    "tacati",
+    "arakaali",
+    "swift affliction",
+    "wither",
+)
+
+_ABSTRACT_PRIORITY_RE = re.compile(
+    r"\b(priority|stat priority|optional|if possible|look for|whatever)\b",
+    re.I,
+)
+_CONCRETE_MOD_START_RE = re.compile(
+    r"^(?:[+-]?\d|Adds\b|Gain\b|Gains\b|Leeches\b|Bow Attacks\b|Attacks\b|Spells\b|"
+    r"Socketed\b|Trigger\b|Allocates\b|Regenerate\b|Recover\b|Enemies\b|Grants\b)",
+    re.I,
+)
 
 
 def _norm_key(text: str) -> str:
@@ -65,43 +102,61 @@ def _clean_unique_block(raw_block: str) -> tuple[str, str] | None:
     if len(lines) < 2:
         return None
     name = lines[0]
-    base = lines[1]
-    if base.startswith(("Version:", "League:", "Variant:", "Implicits:")):
-        return None
 
-    # Identify highest declared version index (1-based) so legacy mods are excluded
-    versions_found: list[str] = []
-    for ln in lines[2:]:
-        if ln.startswith("Version:"):
-            versions_found.append(ln)
+    # Identify highest declared version index (1-based) so legacy bases/mods are excluded.
+    versions_found = [ln for ln in lines[1:] if ln.startswith("Version:")]
     latest_ver = len(versions_found) if versions_found else 0
 
+    def _keep_line(ln: str) -> bool:
+        vm = _VERSION_TAG_RE.search(ln)
+        if vm and latest_ver > 0:
+            allowed = {int(x) for x in re.findall(r"\d+", vm.group(1))}
+            if allowed and latest_ver not in allowed:
+                return False
+        if "{variant:" in ln:
+            vm2 = re.search(r"\{variant:([^}]+)\}", ln)
+            if vm2 and "1" not in re.findall(r"\d+", vm2.group(1)):
+                return False
+        return True
+
+    metadata_prefixes = (
+        "Version:",
+        "League:",
+        "Source:",
+        "Variant:",
+        "Selected Variant:",
+        "Has Alt Variant:",
+        "Alt Variant",
+        "Limited to:",
+        "Requires ",
+    )
+
+    base = ""
     body_lines: list[str] = []
     implicits_count = 0
     saw_implicits = False
-    for ln in lines[2:]:
-        if ln.startswith(("Version:", "League:", "Source:", "Variant:", "Selected Variant:", "Has Alt Variant:", "Alt Variant", "Limited to:", "Requires ")):
+
+    for ln in lines[1:]:
+        if ln.startswith(metadata_prefixes):
             continue
         if ln.startswith("Implicits:"):
             m = re.search(r"\d+", ln)
             implicits_count = int(m.group(0)) if m else 0
             saw_implicits = True
             continue
-        vm = _VERSION_TAG_RE.search(ln)
-        if vm and latest_ver > 0:
-            allowed = {int(x) for x in re.findall(r"\d+", vm.group(1))}
-            if allowed and latest_ver not in allowed:
-                continue
-        if "{variant:" in ln:
-            vm2 = re.search(r"\{variant:([^}]+)\}", ln)
-            if vm2 and "1" not in re.findall(r"\d+", vm2.group(1)):
-                continue
+        if not _keep_line(ln):
+            continue
         cleaned = _BRACE_TAG_RE.sub("", ln).strip()
         if not cleaned or cleaned.startswith("Grants Skill:"):
+            continue
+        if not base and not saw_implicits:
+            base = cleaned
             continue
         cleaned = _RANGE_RE.sub(_mid_roll, cleaned)
         body_lines.append(cleaned)
 
+    if not base:
+        return None
     if saw_implicits and implicits_count > len(body_lines):
         implicits_count = len(body_lines)
     header = ["Rarity: UNIQUE", name, base, f"Implicits: {implicits_count}"]
@@ -188,6 +243,8 @@ def _load_pob_gems_cached(install_str: str) -> tuple[dict[str, dict[str, Any]], 
             "name": name,
             "gameId": game_id,
             "grantedEffectId": fields.get("grantedEffectId") or "",
+            "variantId": fields.get("variantId") or "",
+            "additionalStatSet1": fields.get("additionalStatSet1") or "",
             "isSupport": "support" in tail.lower() or "support" in fields.get("gemType", "").lower(),
         }
         by_name.setdefault(name.lower(), entry)
@@ -450,6 +507,18 @@ def _priority_to_mods(wants: list[str], slot: str, notes: list[str]) -> list[str
     return mods[:8]
 
 
+def _is_concrete_mod_line(line: str) -> bool:
+    """True when a line from a .build file looks like an actual item modifier rather than an abstract stat priority."""
+    text = (line or "").strip()
+    if not text or _ABSTRACT_PRIORITY_RE.search(text):
+        return False
+    if _MOD_LINE.match(text):
+        return True
+    if _CONCRETE_MOD_START_RE.match(text) and (re.search(r"\d|#", text) or text.lower().startswith("allocates ")):
+        return True
+    return False
+
+
 def _synthesize_slot_item(slot: str, entry: dict[str, Any]) -> tuple[str, str]:
     """Return (pob_item_text, source_tag) where source_tag is 'unique_exact' | 'guide_mods' | 'estimated_priorities'."""
     unique_name = str(entry.get("unique") or "").strip()
@@ -459,16 +528,20 @@ def _synthesize_slot_item(slot: str, entry: dict[str, Any]) -> tuple[str, str]:
         if exact:
             return exact, "unique_exact"
 
-    wants = list(entry.get("wants") or [])
-    exact_mods = list(entry.get("exact_mods") or [])
+    wants = [str(w).strip() for w in (entry.get("wants") or []) if str(w).strip()]
+    exact_mods = [str(m).strip() for m in (entry.get("exact_mods") or []) if str(m).strip()]
     notes = list(entry.get("notes") or [])
     base_hint = str(entry.get("base") or "").strip()
     base = _match_base_type(slot, base_hint, " ".join(wants + notes))
 
-    concrete = [_fill_hash(m.strip(), slot) for m in exact_mods if m.strip()][:8]
-    if concrete:
+    concrete_from_wants = [w for w in wants if _is_concrete_mod_line(w)]
+    if exact_mods:
         source_tag = "guide_mods"
-        mods = concrete
+        mods = [_fill_hash(m, slot) for m in exact_mods][:8]
+    elif concrete_from_wants and len(concrete_from_wants) * 2 >= len(wants):
+        # Mobalytics .build exports often store exact 6-mod items inside `additional_text` (parsed into `wants`).
+        source_tag = "guide_mods"
+        mods = [_fill_hash(m, slot) for m in concrete_from_wants][:8]
     else:
         source_tag = "estimated_priorities"
         mods = _priority_to_mods(wants, slot, notes)
@@ -515,36 +588,77 @@ def build_guide_pob_xml(
         class_int_id = stage.get("class_integer_id") or 2
     asc_internal_id = str(stage.get("ascendancy_internal_id") or asc_internal_id or "")
 
-    # Active passive nodes for the chosen level
-    shared_nodes: list[str] = []
-    ws_nodes: dict[int, list[str]] = {1: [], 2: []}
-    seen_nodes: set[str] = set()
+    # Active passive nodes for the chosen level.
+    # Mobalytics .build exports frequently list shared bridge nodes under BOTH weapon_set 0 and 1.
+    # Never place a weapon_set == 0 node into <WeaponSet1>/<WeaponSet2>, or PoB2 prunes downstream shared nodes.
+    missing_passives_key = "passives" not in stage
     raw_passives = stage.get("passives") or []
-    for p in raw_passives:
-        if isinstance(p, dict):
-            lv = p.get("levels") or [0, 100]
-            if not (lv[0] <= char_level <= lv[1]):
-                continue
-            nid = str(p.get("id") or "").strip()
-            ws = int(p.get("weapon_set") or 0)
-        else:
-            nid = str(p).strip()
-            ws = 0
-        if not nid or not nid.isdigit():
-            continue
-        if nid not in seen_nodes:
-            seen_nodes.add(nid)
-            shared_nodes.append(nid)
-        if ws in (1, 2) and nid not in ws_nodes[ws]:
-            ws_nodes[ws].append(nid)
 
-    # Fallback: if level filter yielded no nodes, include all resolved stage passives
-    if not shared_nodes and raw_passives:
+    def _collect_passives(apply_level_filter: bool) -> tuple[list[str], dict[int, list[str]], dict[str, str]]:
+        shared_set: set[str] = set()
+        ws_sets: dict[int, set[str]] = {1: set(), 2: set()}
+        ordered_all: list[str] = []
+        seen_all: set[str] = set()
+        raw_id_by_nid: dict[str, str] = {}
         for p in raw_passives:
-            nid = str(p.get("id") if isinstance(p, dict) else p).strip()
-            if nid and nid.isdigit() and nid not in seen_nodes:
-                seen_nodes.add(nid)
-                shared_nodes.append(nid)
+            if isinstance(p, dict):
+                lv = p.get("levels") or [0, 100]
+                if apply_level_filter and not (lv[0] <= char_level <= lv[1]):
+                    continue
+                nid = str(p.get("id") or "").strip()
+                ws = int(p.get("weapon_set") or 0)
+                rid = str(p.get("raw_id") or "")
+            else:
+                nid = str(p).strip()
+                ws = 0
+                rid = ""
+            if not nid or not nid.isdigit():
+                continue
+            if rid and nid not in raw_id_by_nid:
+                raw_id_by_nid[nid] = rid
+            if nid not in seen_all:
+                seen_all.add(nid)
+                ordered_all.append(nid)
+            if ws == 0:
+                shared_set.add(nid)
+            elif ws in (1, 2):
+                ws_sets[ws].add(nid)
+        ws_only = {
+            ws_num: sorted(ws_sets[ws_num] - shared_set, key=lambda x: int(x))
+            for ws_num in (1, 2)
+        }
+        return ordered_all, ws_only, raw_id_by_nid
+
+    shared_nodes, ws_nodes, raw_id_by_nid = _collect_passives(apply_level_filter=True)
+    if not shared_nodes and raw_passives:
+        shared_nodes, ws_nodes, raw_id_by_nid = _collect_passives(apply_level_filter=False)
+
+    # Include standard PoE 2 campaign quest reward nodes (+100 Spirit, Life, Mana, Resists) at endgame level
+    # because .build files omit quest rewards.
+    quest_nodes_added = 0
+    if char_level >= 65:
+        seen_all = set(shared_nodes)
+        for qid in _ENDGAME_QUEST_NODES:
+            if qid in tree.nodes and qid not in seen_all:
+                shared_nodes.append(qid)
+                seen_all.add(qid)
+                quest_nodes_added += 1
+
+    # Classify PoE 2 travel Attribute nodes (+5 to any Attribute) into Str/Dex/Int overrides.
+    dex_nodes: list[str] = []
+    int_nodes: list[str] = []
+    str_nodes: list[str] = []
+    for nid in shared_nodes:
+        node = tree.nodes.get(nid)
+        if not node or node.get("name") != "Attribute":
+            continue
+        rid = (raw_id_by_nid.get(nid) or node.get("stringId") or "").lower()
+        if rid.startswith("strength"):
+            str_nodes.append(nid)
+        elif rid.startswith("intelligence"):
+            int_nodes.append(nid)
+        else:
+            dex_nodes.append(nid)
 
     root = ET.Element("PathOfBuilding2")
     ET.SubElement(
@@ -574,6 +688,14 @@ def build_guide_pob_xml(
     for ws_num in (1, 2):
         if ws_nodes[ws_num]:
             ET.SubElement(spec_el, f"WeaponSet{ws_num}", {"nodes": ",".join(ws_nodes[ws_num])})
+    if dex_nodes or int_nodes or str_nodes:
+        overrides_el = ET.SubElement(spec_el, "Overrides")
+        attr_attrs: dict[str, str] = {
+            "dexNodes": ",".join(sorted(set(dex_nodes), key=lambda x: int(x))),
+            "intNodes": ",".join(sorted(set(int_nodes), key=lambda x: int(x))),
+            "strNodes": ",".join(sorted(set(str_nodes), key=lambda x: int(x))),
+        }
+        ET.SubElement(overrides_el, "AttributeOverride", attr_attrs)
 
     # Skills
     by_name, by_id = _load_pob_gems()
@@ -585,19 +707,41 @@ def build_guide_pob_xml(
         lv = sk.get("levels") or [0, 100]
         if lv[1] < char_level:
             continue
-        group_el = ET.SubElement(skill_set_el, "Skill", {"enabled": "true", "mainActiveSkill": "1"})
-        for gname, is_main in [(str(sk["name"]), True), *[(str(s), False) for s in (sk.get("supports") or []) if s]]:
+        supports = [str(s) for s in (sk.get("supports") or []) if s]
+        support_blob = " ".join(supports).lower()
+        use_poison_statset = any(kw in support_blob for kw in _POISON_SUPPORT_KEYWORDS)
+        group_el = ET.SubElement(
+            skill_set_el,
+            "Skill",
+            {
+                "enabled": "true",
+                "mainActiveSkill": "1",
+                "set1": "true",
+                "set2": "true",
+                "set3": "true",
+            },
+        )
+        for gname, is_main in [(str(sk["name"]), True), *[(s, False) for s in supports]]:
             info = by_name.get(gname.lower()) or by_id.get(gname.lower())
             attrs = {
                 "nameSpec": info["name"] if info else gname,
                 "level": str(gem_level if is_main else 1 if info and info.get("isSupport") else gem_level),
                 "quality": "20",
                 "enabled": "true",
+                "enableGlobal1": "true",
+                "enableGlobal2": "true",
             }
             if info:
                 attrs["gemId"] = info["gameId"]
                 if info.get("grantedEffectId"):
                     attrs["skillId"] = info["grantedEffectId"]
+                if info.get("variantId"):
+                    attrs["variantId"] = info["variantId"]
+                if is_main and use_poison_statset:
+                    add_ss = str(info.get("additionalStatSet1") or "").lower()
+                    if "cloud" in add_ss or "burst" in add_ss:
+                        attrs["statSetIndex"] = "2"
+                        attrs["statSetIndexCalcs"] = "2"
             ET.SubElement(group_el, "Gem", attrs)
 
     # Items
@@ -638,6 +782,10 @@ def build_guide_pob_xml(
     xml_text = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
 
     caveats: list[str] = []
+    if missing_passives_key:
+        caveats.append(
+            "This guide was saved before v1.15.3 — remove it and re-upload your .zip/.build file to load its passive tree, ascendancy, author, and source link."
+        )
     if estimated_slots:
         caveats.append(
             f"Rare priority slots synthesized with mid-endgame estimated rolls: {', '.join(estimated_slots)}."
@@ -647,9 +795,13 @@ def build_guide_pob_xml(
     unresolved = int(stage.get("passives_unresolved") or 0)
     if unresolved:
         caveats.append(f"{unresolved} passive node ID(s) from the .build file could not be matched to the current tree.")
-    if not shared_nodes:
+    if not shared_nodes and not missing_passives_key:
         caveats.append("No passive tree nodes were present in this guide stage.")
-    caveats.append("Jewels, flasks, runes, and custom PoB2 config toggles (charges, curses, shock, etc.) are not encoded in .build files.")
+    if quest_nodes_added:
+        caveats.append(
+            f"Included {quest_nodes_added} standard endgame campaign quest reward passives (+100 Spirit, Life, Mana, Resistances) since .build files omit quest rewards."
+        )
+    caveats.append("Jewels, runes, and custom PoB2 config toggles (charges, curses, shock, etc.) are not encoded in .build files.")
 
     meta: dict[str, Any] = {
         "stage_index": idx,
@@ -659,7 +811,7 @@ def build_guide_pob_xml(
         "ascendancy": ascendancy,
         "author": str(stage.get("author") or guide.get("author") or ""),
         "link": str(stage.get("link") or guide.get("link") or ""),
-        "passives_resolved": len(shared_nodes),
+        "passives_resolved": len(shared_nodes) - quest_nodes_added,
         "passives_unresolved": unresolved,
         "exact_uniques": exact_uniques,
         "guide_mod_slots": guide_mod_slots,

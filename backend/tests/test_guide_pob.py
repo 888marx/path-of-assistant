@@ -126,3 +126,117 @@ def test_simulate_guide_live_pob2():
     decoded = decode_pob_xml(res["pob_code"])
     assert "<PathOfBuilding2>" in decoded
     assert "<PlayerStat " in decoded
+
+
+def test_clean_unique_block_handles_versioned_base_types():
+    from app.guide_pob import _clean_unique_block
+
+    raw = (
+        "Pragmatism\n"
+        "{version:1}Explorer Armour\n"
+        "{version:2}Maji Platemail\n"
+        "Version: Pre 1.0.0\n"
+        "Version: Current\n"
+        "Implicits: 0\n"
+        "(200-260)% increased Armour and Evasion\n"
+        "+(10-20)% to all Elemental Resistances\n"
+    )
+    parsed = _clean_unique_block(raw)
+    assert parsed is not None
+    name, item_text = parsed
+    assert name == "Pragmatism"
+    lines = item_text.splitlines()
+    assert lines[0] == "Rarity: UNIQUE"
+    assert lines[1] == "Pragmatism"
+    assert lines[2] == "Maji Platemail"
+    assert lines[3] == "Implicits: 0"
+    assert "230% increased Armour and Evasion" in item_text
+    assert "Explorer Armour" not in item_text
+
+
+def test_shared_nodes_excluded_from_weapon_sets_and_attribute_overrides_emitted():
+    guide = {
+        "name": "Bridge Test",
+        "stage": 0,
+        "stages": [
+            {
+                "name": "Endgame",
+                "class_name": "Monk",
+                "ascendancy": "Acolyte of Chayula",
+                "passives": [
+                    {"id": "32701", "raw_id": "dexterity39", "levels": [0, 100], "weapon_set": 0},
+                    {"id": "32701", "raw_id": "dexterity39", "levels": [0, 100], "weapon_set": 1},
+                    {"id": "17088", "raw_id": "intelligence7", "levels": [0, 100], "weapon_set": 0},
+                    {"id": "17088", "raw_id": "intelligence7", "levels": [0, 100], "weapon_set": 1},
+                    {"id": "55", "raw_id": "ailments38", "levels": [0, 100], "weapon_set": 1},
+                ],
+                "slots": {},
+                "skills": [],
+            }
+        ],
+    }
+    xml_text, _ = build_guide_pob_xml(guide, stage_idx=0, level=91)
+    root = ET.fromstring(xml_text)
+    spec = root.find("./Tree/Spec")
+    assert spec is not None
+    ws1 = spec.find("WeaponSet1")
+    assert ws1 is not None
+    assert ws1.attrib["nodes"] == "55"
+    all_nodes = set(spec.attrib["nodes"].split(","))
+    # Endgame campaign Spirit quest nodes included for level >= 65
+    assert {"14354", "46213", "55625"} <= all_nodes
+    ao = spec.find("./Overrides/AttributeOverride")
+    assert ao is not None
+    assert "32701" in ao.attrib.get("dexNodes", "").split(",")
+    assert "17088" in ao.attrib.get("intNodes", "").split(",")
+
+
+def test_concrete_mobalytics_mods_are_tagged_guide_mods_not_estimated():
+    raw = {
+        "name": "Exact Rare Guide",
+        "ascendancy": "Monk3",
+        "passives": [{"id": "55", "level_interval": [0, 100], "weapon_set": 0}],
+        "inventory_slots": [
+            {
+                "inventory_id": "Weapon1",
+                "additional_text": (
+                    "Fanatic Bow\n"
+                    "1. +31 to Dexterity\n"
+                    "2. 165% increased Physical Damage\n"
+                    "3. Adds 21 to 36 Physical Damage\n"
+                    "4. +2 to Level of all Attack Skills\n"
+                ),
+            },
+            {
+                "inventory_id": "Offhand1",
+                "additional_text": (
+                    "Visceral Quiver\n"
+                    "1. Bow Attacks have +41% Surpassing chance to fire an additional Projectile\n"
+                    "2. Adds 12 to 22 Physical Damage to Attacks\n"
+                    "3. 36% increased Damage with Bow Skills\n"
+                ),
+            },
+        ],
+        "skills": [],
+    }
+    guide = parse_guide("exact.build", json.dumps(raw).encode())
+    xml_text, meta = build_guide_pob_xml(guide, stage_idx=0, level=91)
+    assert "Weapon 1" in meta["guide_mod_slots"]
+    assert "Weapon 2" in meta["guide_mod_slots"]
+    assert "Weapon 1" not in meta["estimated_slots"]
+    assert "Weapon 2" not in meta["estimated_slots"]
+    assert "+31 to Dexterity" in xml_text
+    assert "165% increased Physical Damage" in xml_text
+    assert "Bow Attacks have +41% Surpassing chance to fire an additional Projectile" in xml_text
+
+
+def test_pre_v1153_guide_without_passives_key_emits_reupload_caveat():
+    old_guide = {
+        "name": "Legacy Saved Guide",
+        "stage": 0,
+        "stages": [
+            {"name": "Endgame", "description": "", "slots": {}, "skills": []}
+        ],
+    }
+    _, meta = build_guide_pob_xml(old_guide, stage_idx=0, level=91)
+    assert any("re-upload" in c.lower() for c in meta["caveats"])

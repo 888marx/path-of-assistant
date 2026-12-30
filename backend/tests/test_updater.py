@@ -119,6 +119,73 @@ def test_zip_update_is_undone_when_a_file_cannot_be_replaced(tmp_path, monkeypat
     assert files == {"backend/app/main.py": b"old main", "frontend/package.json": b"old package"}
 
 
+def test_zip_update_replaces_running_exe_via_rename_aside(tmp_path, monkeypatch):
+    exe = tmp_path / "PathOfAssistant-Rust.exe"
+    exe.write_bytes(b"old-exe")
+    (tmp_path / "backend" / "app").mkdir(parents=True)
+    (tmp_path / "backend" / "app" / "main.py").write_bytes(b"old")
+    payload = _build_zip(
+        {
+            "PathOfAssistant-Rust.exe": b"new-exe",
+            "backend/app/main.py": b"new",
+            "frontend/package.json": b"{}",
+        }
+    )
+    real_replace = updater.os.replace
+    exe_locked = True
+
+    def locked_exe(src, dst):
+        # Windows blocks overwriting a running .exe directly, but allows renaming it aside.
+        if exe_locked and str(src).endswith(".poa_tmp") and str(dst) == str(exe) and exe.exists():
+            raise PermissionError(13, "Access is denied")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(updater.os, "replace", locked_exe)
+    changed = updater._safe_extract_and_apply_zip(payload, tmp_path)
+    assert "PathOfAssistant-Rust.exe" in changed
+    assert exe.read_bytes() == b"new-exe"
+    old_exe = tmp_path / "PathOfAssistant-Rust.exe.poa_old"
+    assert old_exe.read_bytes() == b"old-exe"
+
+    # Next startup deletes the unlocked .poa_old binary.
+    exe_locked = False
+    updater.clear_restart_flag(tmp_path)
+    assert not old_exe.exists()
+
+
+def test_zip_update_rolls_back_renamed_exe_on_later_failure(tmp_path, monkeypatch):
+    exe = tmp_path / "PathOfAssistant-Rust.exe"
+    exe.write_bytes(b"old-exe")
+    (tmp_path / "backend" / "app").mkdir(parents=True)
+    (tmp_path / "backend" / "app" / "main.py").write_bytes(b"old")
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "frontend" / "package.json").write_bytes(b"old-pkg")
+    payload = _build_zip(
+        {
+            "PathOfAssistant-Rust.exe": b"new-exe",
+            "backend/app/main.py": b"new",
+            "frontend/package.json": b"new-pkg",
+        }
+    )
+    real_replace = updater.os.replace
+
+    def locked_exe_and_pkg(src, dst):
+        if str(src).endswith(".poa_tmp") and str(dst) == str(exe) and exe.exists():
+            raise PermissionError(13, "Access is denied")
+        if str(dst).endswith("package.json"):
+            raise PermissionError(13, "file in use")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(updater.os, "replace", locked_exe_and_pkg)
+    with pytest.raises(RuntimeError, match="was undone"):
+        updater._safe_extract_and_apply_zip(payload, tmp_path)
+
+    assert exe.read_bytes() == b"old-exe"
+    assert not (tmp_path / "PathOfAssistant-Rust.exe.poa_old").exists()
+    assert not (tmp_path / "PathOfAssistant-Rust.exe.poa_tmp").exists()
+    assert (tmp_path / "frontend" / "package.json").read_bytes() == b"old-pkg"
+
+
 def test_zip_update_removes_frontend_sources_the_release_dropped(tmp_path):
     (tmp_path / "frontend" / "src").mkdir(parents=True)
     (tmp_path / "frontend" / "src" / "Old.tsx").write_bytes(b"old")
